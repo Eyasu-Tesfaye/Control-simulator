@@ -132,7 +132,7 @@ npm run preview
 
 ## Academic Integrity & References
 
-Developed for **Control Systems Assignment 1**:
+Developed for **Control Systems Assignment 3**:
 
 - Ogata, K. _Modern Control Engineering_, 5th Edition.
 - Nise, N. S. _Control Systems Engineering_, 8th Edition.
