@@ -18,7 +18,7 @@ This web-based simulator supports time-domain analysis of 1st-, 2nd-, and 3rd-or
 | :------------------ | :----------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------ |
 | **Models & Inputs** | 1st- & 2nd-order ($K, \tau, \omega_n, \zeta$), inputs/sliders, damping presets | 3rd-order (K, poles/polynomial), inputs/sliders, test inputs (δ(t), u(t), t · u(t), ½t² · u(t)) |
 | **Math Solver**     | Poles & responses for 1st- & 2nd-order across all 4 inputs                     | Poles & responses for 3rd-order across all 4 inputs                                                                       |
-| **Visualization**   | Complex $s$-plane plot, LHP/RHP regions, damping angles, pole readout          | Time-domain plot ($y(t)$, r(t)), time-window controls, hover readouts                                                   |
+| **Visualization**   | Complex $s$-plane plot, LHP/RHP regions, damping angles, pole readout          | Time-domain plot ($y(t)$, $r(t)$), time-window controls, hover readouts                                                   |
 | **Analysis**        | Transient & steady-state metrics ($t_r, t_s, t_p, \%OS, e_{ss}$, stability)    | Pole-to-response insights (pole location, $j\omega$ distance, damping, 3rd-pole effect)                                   |
 
 ---
