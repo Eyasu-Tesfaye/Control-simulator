@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import katex from 'katex';
 import { Maximize2, Minimize2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 
 type TestSignal = 'impulse' | 'step' | 'ramp' | 'parabolic';
-type WindowSlotId = 'all' | 'controls' | 'splane' | 'time' | 'metrics';
 
 interface ComplexPole {
   re: number;
@@ -20,24 +20,42 @@ interface DataPoint {
 interface SecondOrderPreset {
   id: string;
   label: string;
+  tagTex?: string;
   K: number;
   wn: number;
   zeta: number;
 }
 
+const Tex: React.FC<{ math: string; block?: boolean; className?: string }> = ({
+  math,
+  block = false,
+  className = '',
+}) => {
+  const html = useMemo(
+    () =>
+      katex.renderToString(math, {
+        displayMode: block,
+        throwOnError: false,
+        strict: false,
+      }),
+    [math, block]
+  );
+  return <span className={className} dangerouslySetInnerHTML={{ __html: html }} />;
+};
+
 const PRESETS: SecondOrderPreset[] = [
   { id: 'overdamped', label: 'Overdamped', K: 1, wn: 2.0, zeta: 1.6 },
   { id: 'critical', label: 'Critically Damped', K: 1, wn: 2.0, zeta: 1.0 },
   { id: 'underdamped', label: 'Underdamped', K: 1, wn: 2.5, zeta: 0.35 },
-  { id: 'undamped', label: 'Undamped (ζ=0)', K: 1, wn: 2.5, zeta: 0.0 },
-  { id: 'unstable', label: 'Unstable (ζ<0)', K: 1, wn: 2.0, zeta: -0.2 },
+  { id: 'undamped', label: 'Undamped', tagTex: '\\zeta = 0', K: 1, wn: 2.5, zeta: 0.0 },
+  { id: 'unstable', label: 'Unstable', tagTex: '\\zeta < 0', K: 1, wn: 2.0, zeta: -0.2 },
 ];
 
-const SIGNALS: { id: TestSignal; label: string; expr: string; laplace: string }[] = [
-  { id: 'impulse', label: 'Impulse', expr: 'δ(t)', laplace: 'R(s) = 1' },
-  { id: 'step', label: 'Step', expr: 'u(t)', laplace: 'R(s) = 1/s' },
-  { id: 'ramp', label: 'Ramp', expr: 't·u(t)', laplace: 'R(s) = 1/s²' },
-  { id: 'parabolic', label: 'Parabolic', expr: '½t²·u(t)', laplace: 'R(s) = 1/s³' },
+const SIGNALS: { id: TestSignal; label: string; exprTex: string; laplaceTex: string }[] = [
+  { id: 'impulse', label: 'Impulse', exprTex: '\\delta(t)', laplaceTex: 'R(s) = 1' },
+  { id: 'step', label: 'Step', exprTex: 'u(t)', laplaceTex: 'R(s) = \\frac{1}{s}' },
+  { id: 'ramp', label: 'Ramp', exprTex: 't\\,u(t)', laplaceTex: 'R(s) = \\frac{1}{s^2}' },
+  { id: 'parabolic', label: 'Parabolic', exprTex: '\\tfrac{1}{2}t^2\\,u(t)', laplaceTex: 'R(s) = \\frac{1}{s^3}' },
 ];
 
 function fmt(val: number, decimals = 3): string {
@@ -52,11 +70,11 @@ function fmtFixed(val: number, decimals = 3): string {
   return c.toFixed(decimals);
 }
 
-function fmtComplex(p: ComplexPole): string {
+function fmtComplexTex(p: ComplexPole): string {
   const re = Math.abs(p.re) < 1e-7 ? 0 : p.re;
   const im = Math.abs(p.im) < 1e-7 ? 0 : p.im;
   if (im === 0) return fmtFixed(re, 3);
-  return `${fmtFixed(re, 3)} ${im >= 0 ? '+' : '−'} j${fmtFixed(Math.abs(im), 3)}`;
+  return `${fmtFixed(re, 3)} ${im >= 0 ? '+' : '-'} j${fmtFixed(Math.abs(im), 3)}`;
 }
 
 function niceTicks(min: number, max: number, target = 5): number[] {
@@ -160,30 +178,26 @@ export const SecondOrderModule: React.FC = () => {
   const [signal, setSignal] = useState<TestSignal>('step');
   const [tSim, setTSim] = useState<number>(10);
   const [showRef, setShowRef] = useState<boolean>(true);
+  const [showStepSpecs, setShowStepSpecs] = useState<boolean>(true);
+  const [settlingBand, setSettlingBand] = useState<'2%' | '5%'>('2%');
   const [sZoom, setSZoom] = useState<number>(1);
   const [hoveredPoleIdx, setHoveredPoleIdx] = useState<number | null>(null);
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const [fullscreenWindow, setFullscreenWindow] = useState<WindowSlotId | null>(null);
-
-  const toggleFullscreen = (id: WindowSlotId) => {
-    setFullscreenWindow((prev) => (prev === id ? null : id));
-  };
+  const [hoverT, setHoverT] = useState<number | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
   useEffect(() => {
-    if (fullscreenWindow === null) return;
+    if (!isFullscreen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setFullscreenWindow(null);
+      if (e.key === 'Escape') setIsFullscreen(false);
     };
     window.addEventListener('keydown', onKeyDown);
     const prevOverflow = document.body.style.overflow;
-    if (fullscreenWindow === 'all') {
-      document.body.style.overflow = 'hidden';
-    }
+    document.body.style.overflow = 'hidden';
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = prevOverflow;
     };
-  }, [fullscreenWindow]);
+  }, [isFullscreen]);
 
   const safeWn = Math.max(0.05, wn);
 
@@ -209,16 +223,26 @@ export const SecondOrderModule: React.FC = () => {
   const stability: 'stable' | 'marginally-stable' | 'unstable' =
     zeta > 1e-5 ? 'stable' : Math.abs(zeta) <= 1e-5 ? 'marginally-stable' : 'unstable';
 
-  const regime =
-    zeta < -1e-5
-      ? 'Unstable (RHP)'
-      : Math.abs(zeta) <= 1e-5
-      ? 'Undamped (ζ = 0)'
-      : zeta < 1 - 1e-5
-      ? 'Underdamped (0 < ζ < 1)'
-      : Math.abs(zeta - 1) <= 1e-5
-      ? 'Critically Damped (ζ = 1)'
-      : 'Overdamped (ζ > 1)';
+  const regimeNode: React.ReactNode =
+    zeta < -1e-5 ? (
+      'Unstable (RHP)'
+    ) : Math.abs(zeta) <= 1e-5 ? (
+      <>
+        Undamped (<Tex math="\zeta = 0" />)
+      </>
+    ) : zeta < 1 - 1e-5 ? (
+      <>
+        Underdamped (<Tex math="0 < \zeta < 1" />)
+      </>
+    ) : Math.abs(zeta - 1) <= 1e-5 ? (
+      <>
+        Critically Damped (<Tex math="\zeta = 1" />)
+      </>
+    ) : (
+      <>
+        Overdamped (<Tex math="\zeta > 1" />)
+      </>
+    );
 
   const sigma = -zeta * safeWn;
   const wd = Math.abs(zeta) < 1 ? safeWn * Math.sqrt(1 - zeta * zeta) : 0;
@@ -230,14 +254,21 @@ export const SecondOrderModule: React.FC = () => {
     [K, safeWn, zeta, signal, tSim]
   );
 
+  const settlingTolFrac = settlingBand === '2%' ? 0.02 : 0.05;
+
   // Analytical & dense numerical step metrics
   const stepMetrics = useMemo(() => {
     if (stability !== 'stable' || Math.abs(K) < 1e-6) {
       return {
+        delayTime: null as number | null,
+        t10: null as number | null,
+        t90: null as number | null,
         riseTime: null as number | null,
         settlingTime: null as number | null,
+        settlingY: null as number | null,
         peakTime: null as number | null,
         peakValue: null as number | null,
+        overshootAbs: null as number | null,
         percentOvershoot: null as number | null,
       };
     }
@@ -247,11 +278,15 @@ export const SecondOrderModule: React.FC = () => {
     const dense = integrateSecondOrder(K, safeWn, zeta, 'step', horizon, 1800).points;
     const signK = Math.sign(K);
 
+    let delayTime: number | null = null;
     let t10: number | null = null;
     let t90: number | null = null;
     for (let i = 1; i < dense.length; i++) {
       if (t10 === null && dense[i - 1].y * signK < 0.1 * Math.abs(K) && dense[i].y * signK >= 0.1 * Math.abs(K)) {
         t10 = interpolateCrossing(dense[i - 1], dense[i], 0.1 * K);
+      }
+      if (delayTime === null && dense[i - 1].y * signK < 0.5 * Math.abs(K) && dense[i].y * signK >= 0.5 * Math.abs(K)) {
+        delayTime = interpolateCrossing(dense[i - 1], dense[i], 0.5 * K);
       }
       if (t90 === null && dense[i - 1].y * signK < 0.9 * Math.abs(K) && dense[i].y * signK >= 0.9 * Math.abs(K)) {
         t90 = interpolateCrossing(dense[i - 1], dense[i], 0.9 * K);
@@ -262,6 +297,7 @@ export const SecondOrderModule: React.FC = () => {
 
     let peakTime: number | null = null;
     let peakValue: number | null = null;
+    let overshootAbs: number | null = 0;
     let percentOvershoot: number | null = 0;
 
     if (zeta > 0 && zeta < 1 - 1e-5) {
@@ -269,90 +305,188 @@ export const SecondOrderModule: React.FC = () => {
       peakTime = Math.PI / omegaD;
       percentOvershoot = 100 * Math.exp((-Math.PI * zeta) / Math.sqrt(1 - zeta * zeta));
       peakValue = K * (1 + percentOvershoot / 100);
+      overshootAbs = Math.abs(peakValue - K);
     }
 
-    const tol = 0.02 * Math.abs(K);
+    const tol = settlingTolFrac * Math.abs(K);
     let lastOut = 0;
     for (let i = 0; i < dense.length; i++) {
       if (Math.abs(dense[i].y - K) > tol) lastOut = i;
     }
-    const settlingTime =
-      lastOut < dense.length - 1
-        ? interpolateCrossing(
-            dense[lastOut],
-            dense[lastOut + 1],
-            K + Math.sign(dense[lastOut].y - K) * tol
-          )
-        : horizon;
+    let settlingTime: number | null = horizon;
+    let settlingY: number | null = K;
+    if (lastOut < dense.length - 1) {
+      const targetY = K + Math.sign(dense[lastOut].y - K) * tol;
+      settlingTime = interpolateCrossing(dense[lastOut], dense[lastOut + 1], targetY);
+      settlingY = targetY;
+    } else {
+      settlingY = dense[dense.length - 1].y;
+    }
 
-    return { riseTime, settlingTime, peakTime, peakValue, percentOvershoot };
-  }, [K, safeWn, zeta, stability, poles, tSim]);
+    return {
+      delayTime,
+      t10,
+      t90,
+      riseTime,
+      settlingTime,
+      settlingY,
+      peakTime,
+      peakValue,
+      overshootAbs,
+      percentOvershoot,
+    };
+  }, [K, safeWn, zeta, stability, poles, tSim, settlingTolFrac]);
 
   // Steady-state across test inputs
-  let steadyY = '—';
-  let steadyE = '—';
-  let steadyNote = '';
+  let steadyYTex = '\\text{—}';
+  let steadyETex = '\\text{—}';
+  let steadyNote: React.ReactNode = '';
   if (stability === 'unstable') {
-    steadyY = '∞ (Unbounded)';
-    steadyE = '∞ (Unbounded)';
+    steadyYTex = '\\infty\\ (\\text{Unbounded})';
+    steadyETex = '\\infty\\ (\\text{Unbounded})';
     steadyNote = 'RHP poles diverge';
   } else if (stability === 'marginally-stable') {
-    steadyY = 'Oscillates';
-    steadyE = 'Oscillates';
-    steadyNote = `Undamped at ωₙ = ${fmt(safeWn, 2)} rad/s`;
+    steadyYTex = '\\text{Oscillates}';
+    steadyETex = '\\text{Oscillates}';
+    steadyNote = (
+      <>
+        Undamped at <Tex math={`\\omega_n = ${fmt(safeWn, 2)}\\ \\text{rad/s}`} />
+      </>
+    );
   } else if (signal === 'impulse') {
-    steadyY = '0.000';
-    steadyE = '0.000';
-    steadyNote = 'Decays to 0';
+    steadyYTex = '0.000';
+    steadyETex = '0.000';
+    steadyNote = (
+      <>
+        Decays to <Tex math="0" />
+      </>
+    );
   } else if (signal === 'step') {
-    steadyY = fmtFixed(K, 3);
-    steadyE = fmtFixed(1 - K, 3);
-    steadyNote = Math.abs(1 - K) < 1e-6 ? 'Zero step error' : `Gain offset (K=${fmt(K, 2)})`;
+    steadyYTex = fmtFixed(K, 3);
+    steadyETex = fmtFixed(1 - K, 3);
+    steadyNote =
+      Math.abs(1 - K) < 1e-6 ? (
+        'Zero step error'
+      ) : (
+        <>
+          Gain offset (<Tex math={`K = ${fmt(K, 2)}`} />)
+        </>
+      );
   } else if (signal === 'ramp') {
     if (Math.abs(K - 1) < 1e-6) {
       const lag = (2 * zeta) / safeWn;
-      steadyY = 'Tracks t − 2ζ/ωₙ';
-      steadyE = fmtFixed(lag, 3);
-      steadyNote = `Ramp lag = 2ζ/ωₙ = ${fmt(lag, 3)} s`;
+      steadyYTex = 't - \\frac{2\\zeta}{\\omega_n}';
+      steadyETex = fmtFixed(lag, 3);
+      steadyNote = (
+        <>
+          Lag <Tex math={`\\frac{2\\zeta}{\\omega_n} = ${fmt(lag, 3)}\\ \\text{s}`} />
+        </>
+      );
     } else {
-      steadyY = `Slope ${fmt(K, 2)}t`;
-      steadyE = '∞ (Diverges)';
-      steadyNote = 'Ramp error grows when K ≠ 1';
+      steadyYTex = `${fmt(K, 2)}t`;
+      steadyETex = '\\infty\\ (\\text{Diverges})';
+      steadyNote = (
+        <>
+          Error grows when <Tex math="K \neq 1" />
+        </>
+      );
     }
   } else {
-    steadyY = `½(${fmt(K, 2)})t²`;
-    steadyE = '∞ (Type 0)';
+    steadyYTex = `\\tfrac{1}{2}(${fmt(K, 2)})t^2`;
+    steadyETex = '\\infty\\ (\\text{Type } 0)';
     steadyNote = 'Parabolic error grows';
   }
 
   // Analytical Pole-Response Connection
-  const insightBullets: string[] = [];
-  let insightHeadline = '';
+  const insightBullets: React.ReactNode[] = [];
+  let insightHeadline: React.ReactNode = '';
   if (stability === 'unstable') {
-    insightHeadline = 'Negative damping (ζ < 0) places poles in the right-half plane (Re(s) > 0), producing unbounded growth.';
-    insightBullets.push(`Positive real part σ = +${fmt(Math.abs(sigma), 3)} rad/s creates an exponentially growing exp(+σt) envelope.`);
+    insightHeadline = (
+      <>
+        Negative damping (<Tex math="\zeta < 0" />) places poles in the right-half plane (<Tex math="\operatorname{Re}(s) > 0" />), producing unbounded growth.
+      </>
+    );
     insightBullets.push(
-      Math.abs(zeta) < 1
-        ? `Complex RHP pair (±jωd with ωd = ${fmt(wd, 3)} rad/s) oscillates with growing amplitude across Impulse, Step, Ramp, and Parabolic inputs.`
-        : 'Two real RHP poles (ζ ≤ −1) cause rapid monotonic divergence without oscillation.'
+      <>
+        Positive real part <Tex math={`\\sigma = +${fmt(Math.abs(sigma), 3)}\\ \\text{rad/s}`} /> creates an exponentially growing <Tex math="e^{+\sigma t}" /> envelope.
+      </>
+    );
+    insightBullets.push(
+      Math.abs(zeta) < 1 ? (
+        <>
+          Complex RHP pair (<Tex math="\pm j\omega_d" /> with <Tex math={`\\omega_d = ${fmt(wd, 3)}\\ \\text{rad/s}`} />) oscillates with growing amplitude across all test inputs.
+        </>
+      ) : (
+        <>
+          Two real RHP poles (<Tex math="\zeta \le -1" />) cause rapid monotonic divergence without oscillation.
+        </>
+      )
     );
   } else if (stability === 'marginally-stable') {
-    insightHeadline = `Zero damping (ζ = 0) places poles directly on the jω-axis at ±j${fmt(safeWn, 2)}, yielding sustained oscillation.`;
-    insightBullets.push('Zero real part (σ = 0) gives zero exponential decay—step input oscillates indefinitely between 0 and 2K (100% OS).');
-    insightBullets.push(`Damping angle θ = 90° places poles right on the imaginary axis; ramp and parabolic inputs excite growing/oscillatory tracking error.`);
+    insightHeadline = (
+      <>
+        Zero damping (<Tex math="\zeta = 0" />) places poles directly on the <Tex math="j\omega" />-axis at <Tex math={`\\pm j${fmt(safeWn, 2)}`} />, yielding sustained oscillation.
+      </>
+    );
+    insightBullets.push(
+      <>
+        Zero real part (<Tex math="\sigma = 0" />) gives zero exponential decay—step input oscillates indefinitely between <Tex math="0" /> and <Tex math="2K" /> (<Tex math="100\%" /> OS).
+      </>
+    );
+    insightBullets.push(
+      <>
+        Damping angle <Tex math="\theta = 90^\circ" /> places poles right on the imaginary axis; ramp and parabolic inputs excite growing/oscillatory tracking error.
+      </>
+    );
   } else if (zeta < 1 - 1e-5) {
-    insightHeadline = 'Complex conjugate LHP poles combine exponential decay (σ = −ζωₙ) with damped oscillation at frequency ωd.';
-    insightBullets.push(`Horizontal distance from jω-axis |σ| = ${fmt(Math.abs(sigma), 3)} sets settling speed (tₛ ≈ 4/|σ| = ${fmt(4 / Math.abs(sigma), 2)} s) and ramp lag 2ζ/ωₙ.`);
-    insightBullets.push(`Damping angle θ = arccos(ζ) = ${fmt(dampingAngleDeg ?? 0, 1)}° determines %OS = ${fmt(stepMetrics.percentOvershoot ?? 0, 1)}% and oscillation frequency ωd = ${fmt(wd, 3)} rad/s.`);
+    insightHeadline = (
+      <>
+        Complex conjugate LHP poles combine exponential decay (<Tex math="\sigma = -\zeta\omega_n" />) with damped oscillation at frequency <Tex math="\omega_d" />.
+      </>
+    );
+    insightBullets.push(
+      <>
+        Horizontal distance from <Tex math="j\omega" />-axis <Tex math={`|\\sigma| = ${fmt(Math.abs(sigma), 3)}`} /> sets settling speed (<Tex math={`t_s \\approx \\frac{4}{|\\sigma|} = ${fmt(4 / Math.abs(sigma), 2)}\\ \\text{s}`} />) and ramp lag <Tex math="\frac{2\zeta}{\omega_n}" />.
+      </>
+    );
+    insightBullets.push(
+      <>
+        Damping angle <Tex math={`\\theta = \\arccos(\\zeta) = ${fmt(dampingAngleDeg ?? 0, 1)}^\\circ`} /> determines <Tex math={`M_p = ${fmt(stepMetrics.percentOvershoot ?? 0, 1)}\\%`} /> and oscillation frequency <Tex math={`\\omega_d = ${fmt(wd, 3)}\\ \\text{rad/s}`} />.
+      </>
+    );
   } else if (Math.abs(zeta - 1) <= 1e-5) {
-    insightHeadline = `Repeated negative real poles at s = −${fmt(safeWn, 3)} yield the fastest non-oscillatory step response (0% overshoot).`;
-    insightBullets.push('Both poles coalesce on the negative real axis (θ = 0°, ωd = 0); decreasing ζ below 1 splits them vertically into complex conjugates.');
-    insightBullets.push(`Settling speed is set by the repeated pole distance |σ| = ωₙ = ${fmt(safeWn, 3)} rad/s.`);
+    insightHeadline = (
+      <>
+        Repeated negative real poles at <Tex math={`s = -${fmt(safeWn, 3)}`} /> yield the fastest non-oscillatory step response (<Tex math="0\%" /> overshoot).
+      </>
+    );
+    insightBullets.push(
+      <>
+        Both poles coalesce on the negative real axis (<Tex math="\theta = 0^\circ,\ \omega_d = 0" />); decreasing <Tex math="\zeta" /> below <Tex math="1" /> splits them vertically into complex conjugates.
+      </>
+    );
+    insightBullets.push(
+      <>
+        Settling speed is set by the repeated pole distance <Tex math={`|\\sigma| = \\omega_n = ${fmt(safeWn, 3)}\\ \\text{rad/s}`} />.
+      </>
+    );
   } else {
     const sorted = [...poles].sort((a, b) => b.re - a.re);
-    insightHeadline = 'Two distinct negative real poles produce a monotonic overdamped response governed by the slower (dominant) pole.';
-    insightBullets.push(`Rightmost pole at s = ${fmt(sorted[0].re, 3)} sits closer to the jω-axis than s = ${fmt(sorted[1].re, 3)}, setting rise and settling times.`);
-    insightBullets.push('Increasing ζ pushes the dominant pole closer to the jω-axis, slowing rise time and enlarging ramp tracking lag 2ζ/ωₙ.');
+    insightHeadline = (
+      <>
+        Two distinct negative real poles produce a monotonic overdamped response governed by the slower (dominant) pole.
+      </>
+    );
+    insightBullets.push(
+      <>
+        Rightmost pole at <Tex math={`s = ${fmt(sorted[0].re, 3)}`} /> sits closer to the <Tex math="j\omega" />-axis than <Tex math={`s = ${fmt(sorted[1].re, 3)}`} />, setting rise and settling times.
+      </>
+    );
+    insightBullets.push(
+      <>
+        Increasing <Tex math="\zeta" /> pushes the dominant pole closer to the <Tex math="j\omega" />-axis, slowing rise time and enlarging ramp tracking lag <Tex math="\frac{2\zeta}{\omega_n}" />.
+      </>
+    );
   }
 
   // s-Plane SVG Geometry (1:1 aspect ratio)
@@ -457,56 +591,83 @@ export const SecondOrderModule: React.FC = () => {
   }, [simData.points, showRef, signal, tBounds]);
 
   const handleTimeHover = (e: React.MouseEvent<SVGSVGElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const relX = ((e.clientX - rect.left) / rect.width) * TW;
-    const tHover = tBounds.tMin + ((relX - TPAD.left) / TPLOT_W) * (tBounds.tMax - tBounds.tMin);
-    if (tHover < 0 || tHover > tBounds.tMax) {
-      setHoverIdx(null);
+    const svg = e.currentTarget;
+    const ctm = svg.getScreenCTM();
+    let relX: number;
+    let relY: number;
+    if (ctm) {
+      const pt = svg.createSVGPoint();
+      pt.x = e.clientX;
+      pt.y = e.clientY;
+      const svgPt = pt.matrixTransform(ctm.inverse());
+      relX = svgPt.x;
+      relY = svgPt.y;
+    } else {
+      const rect = svg.getBoundingClientRect();
+      relX = ((e.clientX - rect.left) / rect.width) * TW;
+      relY = ((e.clientY - rect.top) / rect.height) * TH;
+    }
+    if (relY < TPAD.top || relY > TPAD.top + TPLOT_H) {
+      setHoverT(null);
       return;
     }
-    const idx = Math.round((tHover / tBounds.tMax) * (simData.points.length - 1));
-    setHoverIdx(Math.max(0, Math.min(simData.points.length - 1, idx)));
+    const tHover = tBounds.tMin + ((relX - TPAD.left) / TPLOT_W) * (tBounds.tMax - tBounds.tMin);
+    if (tHover < 0 || tHover > tBounds.tMax) {
+      setHoverT(null);
+      return;
+    }
+    setHoverT(tHover);
   };
 
-  const hovered = hoverIdx !== null ? simData.points[hoverIdx] : null;
+  const hovered = useMemo<DataPoint | null>(() => {
+    if (hoverT === null || simData.points.length === 0) return null;
+    const pts = simData.points;
+    const fracIdx = (hoverT / Math.max(1e-9, tBounds.tMax)) * (pts.length - 1);
+    const i0 = Math.max(0, Math.min(pts.length - 1, Math.floor(fracIdx)));
+    const i1 = Math.max(0, Math.min(pts.length - 1, i0 + 1));
+    const p0 = pts[i0];
+    const p1 = pts[i1];
+    const alpha = p1.t > p0.t ? Math.max(0, Math.min(1, (hoverT - p0.t) / (p1.t - p0.t))) : 0;
+    const y = p0.y + alpha * (p1.y - p0.y);
+    const r = evalReference(signal, hoverT);
+    return { t: hoverT, y, r, e: r - y };
+  }, [hoverT, simData.points, tBounds.tMax, signal]);
+
   const c1 = 2 * zeta * safeWn;
   const c0 = safeWn * safeWn;
   const b0 = K * c0;
-  const denomStr =
-    's²' +
-    (Math.abs(c1) > 1e-6 ? `${c1 >= 0 ? ' + ' : ' − '}${fmt(Math.abs(c1), 3)}s` : '') +
+  const denomTex =
+    's^2' +
+    (Math.abs(c1) > 1e-6 ? `${c1 >= 0 ? ' + ' : ' - '}${fmt(Math.abs(c1), 3)}s` : '') +
     ` + ${fmt(c0, 3)}`;
+  const tfFullTex = `G(s) = \\frac{${fmt(b0, 3)}}{${denomTex}}`;
   const activeSignalInfo = SIGNALS.find((s) => s.id === signal)!;
 
   return (
     <div className="flex-1 flex flex-col gap-4">
       {/* Top Transfer Function & Boundary Presets */}
-      {fullscreenWindow === null && (
-        <section className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-6">
-            <div className="flex items-center gap-3">
+      {!isFullscreen && (
+        <section className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-4 py-2.5 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
+          <div className="flex items-center gap-4 shrink-0 whitespace-nowrap">
+            <div className="flex items-center gap-2">
               <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                2nd-Order G(s) =
+                2nd-Order
               </span>
-              <div className="inline-flex flex-col items-center font-mono text-xs sm:text-sm tabular-nums text-slate-900 dark:text-slate-100 leading-tight">
-                <span className="px-2 pb-0.5 border-b border-slate-400 dark:border-slate-500">
-                  {fmt(b0, 3)}
-                </span>
-                <span className="px-2 pt-0.5">{denomStr}</span>
-              </div>
+              <Tex math={tfFullTex} className="text-sm text-slate-900 dark:text-slate-100" />
             </div>
 
-            <div className="hidden sm:flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 font-mono">
+            <div className="hidden 2xl:flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
               <span>Input:</span>
-              <span className="text-slate-800 dark:text-slate-200">
-                {activeSignalInfo.expr} · {activeSignalInfo.laplace}
-              </span>
+              <Tex
+                math={`${activeSignalInfo.exprTex} \\;\\cdot\\; ${activeSignalInfo.laplaceTex}`}
+                className="text-slate-800 dark:text-slate-200"
+              />
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs text-slate-500 dark:text-slate-400 mr-1">
-              Boundary Cases:
+          <div className="flex flex-wrap lg:flex-nowrap items-center gap-1.5 shrink-0">
+            <span className="text-xs text-slate-500 dark:text-slate-400 mr-0.5 whitespace-nowrap">
+              Cases:
             </span>
             {PRESETS.map((p) => (
               <button
@@ -517,15 +678,21 @@ export const SecondOrderModule: React.FC = () => {
                   setWn(p.wn);
                   setZeta(p.zeta);
                 }}
-                className="px-2.5 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0"
+                className="px-2 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0"
               >
                 {p.label}
+                {p.tagTex && (
+                  <>
+                    {' '}
+                    (<Tex math={p.tagTex} />)
+                  </>
+                )}
               </button>
             ))}
-            <span className="hidden sm:inline-block w-px h-5 bg-slate-200 dark:bg-slate-700 mx-1" aria-hidden="true" />
+            <span className="hidden sm:inline-block w-px h-5 bg-slate-200 dark:bg-slate-700 mx-0.5" aria-hidden="true" />
             <button
               type="button"
-              onClick={() => toggleFullscreen('all')}
+              onClick={() => setIsFullscreen(true)}
               aria-label="Fullscreen simulator workspace"
               className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-sky-600/40 dark:border-sky-400/40 bg-sky-50 hover:bg-sky-100 dark:bg-sky-500/10 dark:hover:bg-sky-500/20 text-sky-700 dark:text-sky-300 transition-colors whitespace-nowrap shrink-0"
             >
@@ -537,7 +704,7 @@ export const SecondOrderModule: React.FC = () => {
       )}
 
       {/* Fullscreen Workspace Mode: Sticky Top Controls + Side-by-Side Fullscreen Plots */}
-      {fullscreenWindow === 'all' && (
+      {isFullscreen && (
         <div className="fixed inset-0 z-50 bg-slate-50 dark:bg-[#0B0E17] flex flex-col overflow-y-auto lg:overflow-hidden">
           {/* Sticky Controls Deck (occupies own flex track, never overlaps graphs) */}
           <div className="sticky top-0 z-20 shrink-0 bg-white dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 px-4 py-2.5 shadow-xs space-y-2">
@@ -546,14 +713,9 @@ export const SecondOrderModule: React.FC = () => {
                 <span className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
                   2nd-Order LTI
                 </span>
-                <div className="flex items-center gap-2 font-mono text-xs tabular-nums text-slate-800 dark:text-slate-200">
-                  <span className="text-slate-500 dark:text-slate-400">G(s) =</span>
-                  <span>
-                    {fmt(b0, 3)} / ({denomStr})
-                  </span>
-                </div>
+                <Tex math={tfFullTex} className="text-xs text-slate-800 dark:text-slate-200" />
                 <span
-                  className={`text-xs font-mono ${
+                  className={`text-xs ${
                     stability === 'stable'
                       ? 'text-emerald-700 dark:text-emerald-400'
                       : stability === 'marginally-stable'
@@ -561,7 +723,7 @@ export const SecondOrderModule: React.FC = () => {
                       : 'text-rose-600 dark:text-rose-400'
                   }`}
                 >
-                  {regime} · σ={fmt(sigma, 2)}, ωd={fmt(wd, 2)}
+                  {regimeNode} · <Tex math={`\\sigma = ${fmt(sigma, 2)},\\ \\omega_d = ${fmt(wd, 2)}`} />
                 </span>
               </div>
 
@@ -578,6 +740,12 @@ export const SecondOrderModule: React.FC = () => {
                     className="px-2 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
                   >
                     {p.label}
+                    {p.tagTex && (
+                      <>
+                        {' '}
+                        (<Tex math={p.tagTex} />)
+                      </>
+                    )}
                   </button>
                 ))}
                 <button
@@ -589,6 +757,8 @@ export const SecondOrderModule: React.FC = () => {
                     setSignal('step');
                     setTSim(10);
                     setShowRef(true);
+                    setShowStepSpecs(true);
+                    setSettlingBand('2%');
                   }}
                   className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                 >
@@ -597,7 +767,7 @@ export const SecondOrderModule: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setFullscreenWindow(null)}
+                  onClick={() => setIsFullscreen(false)}
                   aria-label="Exit fullscreen workspace"
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-slate-300 dark:border-slate-600 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 transition-colors whitespace-nowrap"
                 >
@@ -611,7 +781,7 @@ export const SecondOrderModule: React.FC = () => {
               {/* Gain K */}
               <div className="flex items-center gap-2">
                 <label htmlFor="so-fs-k" className="text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                  K
+                  <Tex math="K" />
                 </label>
                 <input
                   id="so-fs-k"
@@ -639,7 +809,7 @@ export const SecondOrderModule: React.FC = () => {
               {/* Natural Frequency wn */}
               <div className="flex items-center gap-2">
                 <label htmlFor="so-fs-wn" className="text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                  ωₙ
+                  <Tex math="\omega_n" />
                 </label>
                 <input
                   id="so-fs-wn"
@@ -668,7 +838,7 @@ export const SecondOrderModule: React.FC = () => {
               {/* Damping Ratio zeta */}
               <div className="flex items-center gap-2">
                 <label htmlFor="so-fs-zeta" className="text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                  ζ
+                  <Tex math="\zeta" />
                 </label>
                 <input
                   id="so-fs-zeta"
@@ -717,7 +887,7 @@ export const SecondOrderModule: React.FC = () => {
               {/* Time Window T_sim */}
               <div className="flex items-center gap-2">
                 <label htmlFor="so-fs-tsim" className="text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                  T_sim (s)
+                  <Tex math="T_{\text{sim}}\ (\text{s})" />
                 </label>
                 <input
                   id="so-fs-tsim"
@@ -744,6 +914,29 @@ export const SecondOrderModule: React.FC = () => {
                 />
               </div>
 
+              {/* Settling Band */}
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                  <Tex math="t_s" /> Band:
+                </span>
+                <div className="flex items-center gap-0.5 p-0.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                  {(['2%', '5%'] as const).map((band) => (
+                    <button
+                      key={band}
+                      type="button"
+                      onClick={() => setSettlingBand(band)}
+                      className={`px-2 py-0.5 text-xs rounded transition-colors ${
+                        settlingBand === band
+                          ? 'bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <Tex math={`\\pm ${band.replace('%', '\\%')}`} />
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Show r(t) */}
               <label className="flex items-center gap-1.5 cursor-pointer select-none">
                 <input
@@ -753,7 +946,20 @@ export const SecondOrderModule: React.FC = () => {
                   className="w-3.5 h-3.5 accent-sky-600 dark:accent-sky-400 rounded cursor-pointer"
                 />
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                  Show r(t)
+                  Show <Tex math="r(t)" />
+                </span>
+              </label>
+
+              {/* Show Step Params */}
+              <label className="flex items-center gap-1.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={showStepSpecs}
+                  onChange={(e) => setShowStepSpecs(e.target.checked)}
+                  className="w-3.5 h-3.5 accent-sky-600 dark:accent-sky-400 rounded cursor-pointer"
+                />
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                  <Tex math="t_d,\, t_r,\, t_p,\, M_p,\, t_s" />
                 </span>
               </label>
             </div>
@@ -765,7 +971,7 @@ export const SecondOrderModule: React.FC = () => {
             <section className="lg:col-span-5 min-h-[360px] lg:min-h-0 h-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg flex flex-col overflow-hidden">
               <div className="px-4 py-2 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
                 <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Complex s-Plane Pole Map
+                  Complex <Tex math="s" />-Plane Pole Map
                 </h2>
                 <div className="flex items-center gap-1 shrink-0">
                   <button type="button" onClick={() => setSZoom((z) => Math.min(4, Number((z * 1.25).toFixed(2))))} aria-label="Zoom in s-plane" className="p-1.5 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors">
@@ -817,9 +1023,11 @@ export const SecondOrderModule: React.FC = () => {
                           className="stroke-amber-600 dark:stroke-amber-400"
                           strokeWidth={1.5}
                         />
-                        <text x={sOriginX - arcR - 6} y={sOriginY - 11} textAnchor="end" className="fill-amber-700 dark:fill-amber-300 font-mono text-[10px]">
-                          θ={fmt(dampingAngleDeg ?? 0, 1)}°
-                        </text>
+                        <foreignObject x={sOriginX - arcR - 78} y={sOriginY - 23} width={72} height={18} className="pointer-events-none overflow-visible">
+                          <div className="text-[10px] leading-none text-right whitespace-nowrap text-amber-700 dark:text-amber-300">
+                            <Tex math={`\\theta = ${fmt(dampingAngleDeg ?? 0, 1)}^\\circ`} />
+                          </div>
+                        </foreignObject>
                       </g>
                     )}
                     <line x1={SPAD.left} y1={sOriginY} x2={SPAD.left + SPLOT_W} y2={sOriginY} className="stroke-slate-400 dark:stroke-slate-600" strokeWidth={1.5} />
@@ -838,7 +1046,7 @@ export const SecondOrderModule: React.FC = () => {
                       const isRhp = p.re > 1e-6;
                       const isJw = Math.abs(p.re) <= 1e-6;
                       const strokeCls = isRhp ? 'stroke-rose-600 dark:stroke-rose-400' : isJw ? 'stroke-amber-600 dark:stroke-amber-400' : 'stroke-sky-600 dark:stroke-sky-400';
-                      const fillCls = isRhp ? 'fill-rose-700 dark:fill-rose-300' : isJw ? 'fill-amber-700 dark:fill-amber-300' : 'fill-sky-700 dark:fill-sky-300';
+                      const textCls = isRhp ? 'text-rose-700 dark:text-rose-300' : isJw ? 'text-amber-700 dark:text-amber-300' : 'text-sky-700 dark:text-sky-300';
                       const arm = hoveredPoleIdx === idx ? 7 : 5.5;
                       return (
                         <g key={idx} className="cursor-pointer" onMouseEnter={() => setHoveredPoleIdx(idx)} onMouseLeave={() => setHoveredPoleIdx(null)}>
@@ -847,7 +1055,11 @@ export const SecondOrderModule: React.FC = () => {
                           <line x1={px - arm} y1={py - arm} x2={px + arm} y2={py + arm} className={strokeCls} strokeWidth={2.5} strokeLinecap="round" />
                           <line x1={px - arm} y1={py + arm} x2={px + arm} y2={py - arm} className={strokeCls} strokeWidth={2.5} strokeLinecap="round" />
                           {p.multiplicity > 1 && (
-                            <text x={px + 8} y={py - 6} className={`${fillCls} font-mono text-[10px] font-semibold`}>×{p.multiplicity}</text>
+                            <foreignObject x={px + 8} y={py - 18} width={36} height={18} className="pointer-events-none overflow-visible">
+                              <div className={`text-[10px] leading-none font-semibold whitespace-nowrap ${textCls}`}>
+                                <Tex math={`\\times ${p.multiplicity}`} />
+                              </div>
+                            </foreignObject>
                           )}
                         </g>
                       );
@@ -860,13 +1072,27 @@ export const SecondOrderModule: React.FC = () => {
                   {syTicks.map((t) => (
                     <text key={`ly-${t}`} x={SPAD.left - 6} y={sToY(t) + 3} textAnchor="end" className="fill-slate-500 dark:fill-slate-400 font-mono text-[10px]">{t === 0 ? '0' : `${fmt(t, 1)}j`}</text>
                   ))}
-                  <text x={SPAD.left + SPLOT_W / 2} y={SH - 6} textAnchor="middle" className="fill-slate-600 dark:fill-slate-400 font-mono text-[11px]">Re(s) — σ (rad/s)</text>
-                  <text x={14} y={SPAD.top + SPLOT_H / 2} textAnchor="middle" transform={`rotate(-90 14 ${SPAD.top + SPLOT_H / 2})`} className="fill-slate-600 dark:fill-slate-400 font-mono text-[11px]">Im(s) — jω</text>
+                  <foreignObject x={SPAD.left + SPLOT_W / 2 - 90} y={SH - 20} width={180} height={18} className="pointer-events-none overflow-visible">
+                    <div className="text-[11px] leading-none text-center text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                      <Tex math="\operatorname{Re}(s) - \sigma\ (\text{rad/s})" />
+                    </div>
+                  </foreignObject>
+                  <g transform={`translate(14, ${SPAD.top + SPLOT_H / 2}) rotate(-90)`}>
+                    <foreignObject x={-65} y={-8} width={130} height={16} className="pointer-events-none overflow-visible">
+                      <div className="text-[11px] leading-none text-center text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                        <Tex math="\operatorname{Im}(s) - j\omega" />
+                      </div>
+                    </foreignObject>
+                  </g>
                 </svg>
 
                 {hoveredPoleIdx !== null && poles[hoveredPoleIdx] && (
-                  <div className="absolute top-3 left-14 pointer-events-none px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 text-xs font-mono tabular-nums text-slate-800 dark:text-slate-100 shadow-sm">
-                    s = {fmtComplex(poles[hoveredPoleIdx])}{poles[hoveredPoleIdx].multiplicity > 1 ? ` (×${poles[hoveredPoleIdx].multiplicity})` : ''}
+                  <div className="absolute top-3 left-14 pointer-events-none px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 text-xs text-slate-800 dark:text-slate-100 shadow-sm">
+                    <Tex
+                      math={`s = ${fmtComplexTex(poles[hoveredPoleIdx])}${
+                        poles[hoveredPoleIdx].multiplicity > 1 ? `\\ (\\times ${poles[hoveredPoleIdx].multiplicity})` : ''
+                      }`}
+                    />
                   </div>
                 )}
               </div>
@@ -876,7 +1102,7 @@ export const SecondOrderModule: React.FC = () => {
                 {poles.map((p, i) => (
                   <span
                     key={i}
-                    className={`font-mono tabular-nums ${
+                    className={`${
                       p.re > 1e-6
                         ? 'text-rose-600 dark:text-rose-400'
                         : Math.abs(p.re) <= 1e-6
@@ -884,7 +1110,7 @@ export const SecondOrderModule: React.FC = () => {
                         : 'text-sky-700 dark:text-sky-400'
                     }`}
                   >
-                    s<sub>{i + 1}</sub> = {fmtComplex(p)}{p.multiplicity > 1 ? ` (×${p.multiplicity})` : ''}
+                    <Tex math={`s_{${i + 1}} = ${fmtComplexTex(p)}${p.multiplicity > 1 ? `\\ (\\times ${p.multiplicity})` : ''}`} />
                   </span>
                 ))}
               </div>
@@ -894,17 +1120,25 @@ export const SecondOrderModule: React.FC = () => {
             <section className="lg:col-span-7 min-h-[360px] lg:min-h-0 h-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg flex flex-col overflow-hidden">
               <div className="px-4 py-2 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 shrink-0">
                 <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Time-Domain Response y(t)
+                  Time-Domain Response <Tex math="y(t)" />
                 </h2>
-                <div className="flex items-center gap-4 text-xs text-slate-600 dark:text-slate-300 shrink-0">
+                <div className="flex items-center gap-3 text-xs text-slate-600 dark:text-slate-300 shrink-0 flex-wrap justify-end">
                   <span className="inline-flex items-center gap-1.5">
                     <span className="w-4 h-0.5 bg-sky-600 dark:bg-sky-400 inline-block" />
-                    <span>y(t)</span>
+                    <Tex math="y(t)" />
                   </span>
                   {showRef && (
                     <span className="inline-flex items-center gap-1.5">
                       <span className="w-4 h-0 border-t-2 border-dashed border-amber-600 dark:border-amber-400 inline-block" />
-                      <span>r(t)</span>
+                      <Tex math="r(t)" />
+                    </span>
+                  )}
+                  {showStepSpecs && signal === 'step' && stability === 'stable' && Math.abs(K) > 1e-6 && (
+                    <span className="hidden sm:inline-flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                      <span className="text-violet-600 dark:text-violet-400">● <Tex math="t_d" /></span>
+                      <span className="text-teal-600 dark:text-teal-400">● <Tex math="t_r" /></span>
+                      <span className="text-rose-600 dark:text-rose-400">● <Tex math="t_p/M_p" /></span>
+                      <span className="text-emerald-600 dark:text-emerald-400">● <Tex math="t_s" /></span>
                     </span>
                   )}
                 </div>
@@ -916,7 +1150,7 @@ export const SecondOrderModule: React.FC = () => {
                   preserveAspectRatio="xMidYMid meet"
                   className="w-full h-full block select-none cursor-crosshair"
                   onMouseMove={handleTimeHover}
-                  onMouseLeave={() => setHoverIdx(null)}
+                  onMouseLeave={() => setHoverT(null)}
                   role="img"
                   aria-label="2nd-order time response chart fullscreen"
                 >
@@ -938,11 +1172,14 @@ export const SecondOrderModule: React.FC = () => {
                     {stability === 'stable' && signal === 'step' && Math.abs(K) > 1e-6 && (
                       <rect
                         x={TPAD.left}
-                        y={Math.min(tToY(K * 1.02), tToY(K * 0.98))}
+                        y={Math.min(tToY(K * (1 + settlingTolFrac)), tToY(K * (1 - settlingTolFrac)))}
                         width={TPLOT_W}
-                        height={Math.max(1, Math.abs(tToY(K * 0.98) - tToY(K * 1.02)))}
-                        className="fill-emerald-500/10 dark:fill-emerald-400/10"
+                        height={Math.max(1, Math.abs(tToY(K * (1 - settlingTolFrac)) - tToY(K * (1 + settlingTolFrac))))}
+                        className="fill-emerald-500/12 dark:fill-emerald-400/12"
                       />
+                    )}
+                    {stability === 'stable' && signal === 'step' && Math.abs(K) > 1e-6 && showStepSpecs && (!showRef || Math.abs(K - 1) > 1e-6) && (
+                      <line x1={TPAD.left} y1={tToY(K)} x2={TPAD.left + TPLOT_W} y2={tToY(K)} strokeDasharray="4 4" className="stroke-slate-400/70 dark:stroke-slate-500/70" strokeWidth={1} />
                     )}
                     {showRef && signal === 'impulse' && (
                       <g>
@@ -954,14 +1191,106 @@ export const SecondOrderModule: React.FC = () => {
                       <path d={rPath} fill="none" strokeDasharray="6 4" className="stroke-amber-600/80 dark:stroke-amber-400/80" strokeWidth={1.75} />
                     )}
                     <path d={yPath} fill="none" className="stroke-sky-600 dark:stroke-sky-400" strokeWidth={2.25} strokeLinejoin="round" />
-                    {signal === 'step' && stepMetrics.peakTime !== null && stepMetrics.peakValue !== null && stepMetrics.peakTime <= tBounds.tMax && (
+
+                    {/* Step Transient Parameter Overlays (td, tr, tp, Mp, ts) */}
+                    {showStepSpecs && signal === 'step' && stability === 'stable' && Math.abs(K) > 1e-6 && (
                       <g>
-                        <circle cx={tToX(stepMetrics.peakTime)} cy={tToY(stepMetrics.peakValue)} r={4} className="fill-white dark:fill-slate-900 stroke-sky-600 dark:stroke-sky-400" strokeWidth={2} />
-                        <text x={tToX(stepMetrics.peakTime) + 6} y={Math.max(TPAD.top + 12, tToY(stepMetrics.peakValue) - 6)} className="fill-sky-700 dark:fill-sky-300 font-mono text-[10px]">
-                          Peak ({fmt(stepMetrics.peakTime, 2)}s, {fmt(stepMetrics.peakValue, 2)})
-                        </text>
+                        {/* Rise time tr (10%-90%) */}
+                        {stepMetrics.t10 !== null && stepMetrics.t90 !== null && stepMetrics.riseTime !== null && stepMetrics.t90 <= tBounds.tMax && (() => {
+                          const x10 = tToX(stepMetrics.t10);
+                          const x90 = tToX(stepMetrics.t90);
+                          const y10 = tToY(0.1 * K);
+                          const y90 = tToY(0.9 * K);
+                          const putRight = x90 + 6 <= TPAD.left + TPLOT_W - 68;
+                          const labelX = putRight ? x90 + 6 : x10 - 6;
+                          const labelY = Math.max(TPAD.top + 12, Math.min(TPAD.top + TPLOT_H - 6, y10 + 3));
+                          return (
+                            <g>
+                              <line x1={x90} y1={y90} x2={x90} y2={y10} strokeDasharray="3 2" className="stroke-teal-600/75 dark:stroke-teal-400/75" strokeWidth={1.25} />
+                              <line x1={x10} y1={y10} x2={x90} y2={y10} className="stroke-teal-600 dark:stroke-teal-400" strokeWidth={1.5} />
+                              <line x1={x10} y1={y10 - 4} x2={x10} y2={y10 + 4} className="stroke-teal-600 dark:stroke-teal-400" strokeWidth={1.5} />
+                              <line x1={x90} y1={y10 - 4} x2={x90} y2={y10 + 4} className="stroke-teal-600 dark:stroke-teal-400" strokeWidth={1.5} />
+                              <circle cx={x10} cy={y10} r={3} className="fill-teal-600 dark:fill-teal-400 stroke-white dark:stroke-slate-950" strokeWidth={1} />
+                              <circle cx={x90} cy={y90} r={3} className="fill-teal-600 dark:fill-teal-400 stroke-white dark:stroke-slate-950" strokeWidth={1} />
+                              <foreignObject x={putRight ? labelX : labelX - 110} y={labelY - 12} width={110} height={18} className="pointer-events-none overflow-visible">
+                                <div className={`text-[10px] leading-none whitespace-nowrap text-teal-700 dark:text-teal-300 ${putRight ? 'text-left' : 'text-right'}`}>
+                                  <Tex math={`t_r = ${fmt(stepMetrics.riseTime, 2)}\\,\\text{s}`} />
+                                </div>
+                              </foreignObject>
+                            </g>
+                          );
+                        })()}
+
+                        {/* Delay time td (50%) */}
+                        {stepMetrics.delayTime !== null && stepMetrics.delayTime <= tBounds.tMax && (() => {
+                          const xTd = tToX(stepMetrics.delayTime);
+                          const yTd = tToY(0.5 * K);
+                          const yBase = Math.max(TPAD.top, Math.min(TPAD.top + TPLOT_H, tToY(0)));
+                          const putLeft = xTd - TPAD.left > 65;
+                          const labelX = putLeft ? xTd - 7 : xTd + 7;
+                          const labelY = Math.max(TPAD.top + 12, Math.min(TPAD.top + TPLOT_H - 6, yTd - 2));
+                          return (
+                            <g>
+                              <line x1={xTd} y1={yBase} x2={xTd} y2={yTd} strokeDasharray="3 2" className="stroke-violet-600/75 dark:stroke-violet-400/75" strokeWidth={1.25} />
+                              <circle cx={xTd} cy={yTd} r={3.5} className="fill-violet-600 dark:fill-violet-400 stroke-white dark:stroke-slate-950" strokeWidth={1.25} />
+                              <foreignObject x={putLeft ? labelX - 110 : labelX} y={labelY - 12} width={110} height={18} className="pointer-events-none overflow-visible">
+                                <div className={`text-[10px] leading-none whitespace-nowrap text-violet-700 dark:text-violet-300 ${putLeft ? 'text-right' : 'text-left'}`}>
+                                  <Tex math={`t_d = ${fmt(stepMetrics.delayTime, 2)}\\,\\text{s}`} />
+                                </div>
+                              </foreignObject>
+                            </g>
+                          );
+                        })()}
+
+                        {/* Peak time tp & Maximum Overshoot Mp */}
+                        {stepMetrics.peakTime !== null && stepMetrics.peakValue !== null && stepMetrics.peakTime <= tBounds.tMax && (() => {
+                          const xTp = tToX(stepMetrics.peakTime);
+                          const yPeak = tToY(stepMetrics.peakValue);
+                          const yK = tToY(K);
+                          const yBase = Math.max(TPAD.top, Math.min(TPAD.top + TPLOT_H, tToY(0)));
+                          const putRight = xTp + 126 <= TPAD.left + TPLOT_W;
+                          const labelX = putRight ? xTp + 7 : xTp - 7;
+                          const labelY = K > 0
+                            ? Math.max(TPAD.top + 13, yPeak - 6)
+                            : Math.min(TPAD.top + TPLOT_H - 6, yPeak + 13);
+                          return (
+                            <g>
+                              <line x1={xTp} y1={yBase} x2={xTp} y2={yK} strokeDasharray="3 2" className="stroke-rose-500/55 dark:stroke-rose-400/55" strokeWidth={1.15} />
+                              <line x1={xTp} y1={yK} x2={xTp} y2={yPeak} className="stroke-rose-600 dark:stroke-rose-400" strokeWidth={1.6} />
+                              <line x1={xTp - 4} y1={yK} x2={xTp + 4} y2={yK} className="stroke-rose-600 dark:stroke-rose-400" strokeWidth={1.4} />
+                              <circle cx={xTp} cy={yPeak} r={4} className="fill-rose-600 dark:fill-rose-400 stroke-white dark:stroke-slate-950" strokeWidth={1.5} />
+                              <foreignObject x={putRight ? labelX : labelX - 165} y={labelY - 12} width={165} height={18} className="pointer-events-none overflow-visible">
+                                <div className={`text-[10px] leading-none whitespace-nowrap text-rose-700 dark:text-rose-300 ${putRight ? 'text-left' : 'text-right'}`}>
+                                  <Tex math={`t_p = ${fmt(stepMetrics.peakTime, 2)}\\,\\text{s} \\cdot M_p = ${fmt(stepMetrics.percentOvershoot ?? 0, 1)}\\%`} />
+                                </div>
+                              </foreignObject>
+                            </g>
+                          );
+                        })()}
+
+                        {/* Settling time ts */}
+                        {stepMetrics.settlingTime !== null && stepMetrics.settlingY !== null && stepMetrics.settlingTime <= tBounds.tMax && (() => {
+                          const xTs = tToX(stepMetrics.settlingTime);
+                          const yTs = tToY(stepMetrics.settlingY);
+                          const yBase = Math.max(TPAD.top, Math.min(TPAD.top + TPLOT_H, tToY(0)));
+                          const putRight = xTs + 70 <= TPAD.left + TPLOT_W;
+                          const labelX = putRight ? xTs + 6 : xTs - 6;
+                          const labelY = Math.max(TPAD.top + 14, Math.min(TPAD.top + TPLOT_H - 8, tToY(0.72 * K)));
+                          return (
+                            <g>
+                              <line x1={xTs} y1={yBase} x2={xTs} y2={yTs} strokeDasharray="3 2" className="stroke-emerald-600/80 dark:stroke-emerald-400/80" strokeWidth={1.35} />
+                              <circle cx={xTs} cy={yTs} r={3.5} className="fill-emerald-600 dark:fill-emerald-400 stroke-white dark:stroke-slate-950" strokeWidth={1.25} />
+                              <foreignObject x={putRight ? labelX : labelX - 110} y={labelY - 12} width={110} height={18} className="pointer-events-none overflow-visible">
+                                <div className={`text-[10px] leading-none whitespace-nowrap text-emerald-700 dark:text-emerald-300 ${putRight ? 'text-left' : 'text-right'}`}>
+                                  <Tex math={`t_s = ${fmt(stepMetrics.settlingTime, 2)}\\,\\text{s}`} />
+                                </div>
+                              </foreignObject>
+                            </g>
+                          );
+                        })()}
                       </g>
                     )}
+
                     {hovered && (
                       <g>
                         <line x1={tToX(hovered.t)} y1={TPAD.top} x2={tToX(hovered.t)} y2={TPAD.top + TPLOT_H} className="stroke-slate-500/70" strokeWidth={1} strokeDasharray="2 2" />
@@ -979,19 +1308,29 @@ export const SecondOrderModule: React.FC = () => {
                   {tyTicks.map((y) => (
                     <text key={`ly-${y}`} x={TPAD.left - 6} y={tToY(y) + 3} textAnchor="end" className="fill-slate-500 dark:fill-slate-400 font-mono text-[10px]">{fmt(y, 2)}</text>
                   ))}
-                  <text x={TPAD.left + TPLOT_W / 2} y={TH - 6} textAnchor="middle" className="fill-slate-600 dark:fill-slate-400 font-mono text-[11px]">Time t (s)</text>
+                  <foreignObject x={TPAD.left + TPLOT_W / 2 - 60} y={TH - 20} width={120} height={18} className="pointer-events-none overflow-visible">
+                    <div className="text-[11px] leading-none text-center text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                      Time <Tex math="t\ (\text{s})" />
+                    </div>
+                  </foreignObject>
                   <text x={14} y={TPAD.top + TPLOT_H / 2} textAnchor="middle" transform={`rotate(-90 14 ${TPAD.top + TPLOT_H / 2})`} className="fill-slate-600 dark:fill-slate-400 font-mono text-[11px]">Amplitude</text>
                 </svg>
 
-                <div className="absolute top-3 right-4 pointer-events-none px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 text-[11px] font-mono tabular-nums text-slate-700 dark:text-slate-200 shadow-sm flex items-center gap-3">
+                <div className="absolute top-3 right-4 pointer-events-none px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 text-[11px] text-slate-700 dark:text-slate-200 shadow-sm flex items-center gap-3">
                   {hovered ? (
                     <>
-                      <span>t={fmtFixed(hovered.t, 2)}s</span>
-                      <span className="text-sky-700 dark:text-sky-400">y={fmtFixed(hovered.y, 3)}</span>
+                      <Tex math={`t = ${fmtFixed(hovered.t, 2)}\\,\\text{s}`} />
+                      <span className="text-sky-700 dark:text-sky-400">
+                        <Tex math={`y = ${fmtFixed(hovered.y, 3)}`} />
+                      </span>
                       {showRef && signal !== 'impulse' && (
                         <>
-                          <span className="text-amber-700 dark:text-amber-400">r={fmtFixed(hovered.r, 3)}</span>
-                          <span className="text-slate-500 dark:text-slate-400">e={fmtFixed(hovered.e, 3)}</span>
+                          <span className="text-amber-700 dark:text-amber-400">
+                            <Tex math={`r = ${fmtFixed(hovered.r, 3)}`} />
+                          </span>
+                          <span className="text-slate-500 dark:text-slate-400">
+                            <Tex math={`e = ${fmtFixed(hovered.e, 3)}`} />
+                          </span>
                         </>
                       )}
                     </>
@@ -1003,16 +1342,23 @@ export const SecondOrderModule: React.FC = () => {
                 </div>
               </div>
 
-              <div className="px-4 py-2 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300 shrink-0">
-                <span>
-                  {stepMetrics.riseTime !== null ? `tᵣ=${fmtFixed(stepMetrics.riseTime, 2)}s` : 'tᵣ=—'} ·{' '}
-                  {stepMetrics.settlingTime !== null ? `tₛ=${fmtFixed(stepMetrics.settlingTime, 2)}s` : 'tₛ=—'} ·{' '}
-                  {stepMetrics.peakTime !== null ? `tₚ=${fmtFixed(stepMetrics.peakTime, 2)}s` : 'tₚ=—'} ·{' '}
-                  {stepMetrics.percentOvershoot !== null ? `%OS=${fmtFixed(stepMetrics.percentOvershoot, 1)}%` : '%OS=—'}
-                </span>
-                <span>
-                  y_ss={steadyY} · e_ss={steadyE}
-                </span>
+              <div className="px-4 py-2 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600 dark:text-slate-300 shrink-0">
+                <Tex
+                  math={`${
+                    stepMetrics.delayTime !== null ? `t_d = ${fmtFixed(stepMetrics.delayTime, 2)}\\,\\text{s}` : 't_d = \\text{—}'
+                  } \\cdot ${
+                    stepMetrics.riseTime !== null ? `t_r = ${fmtFixed(stepMetrics.riseTime, 2)}\\,\\text{s}` : 't_r = \\text{—}'
+                  } \\cdot ${
+                    stepMetrics.peakTime !== null ? `t_p = ${fmtFixed(stepMetrics.peakTime, 2)}\\,\\text{s}` : 't_p = \\text{—}'
+                  } \\cdot ${
+                    stepMetrics.percentOvershoot !== null ? `M_p = ${fmtFixed(stepMetrics.percentOvershoot, 1)}\\%` : 'M_p = \\text{—}'
+                  } \\cdot ${
+                    stepMetrics.settlingTime !== null
+                      ? `t_s(${settlingBand.replace('%', '\\%')}) = ${fmtFixed(stepMetrics.settlingTime, 2)}\\,\\text{s}`
+                      : 't_s = \\text{—}'
+                  }`}
+                />
+                <Tex math={`y_{ss} = ${steadyYTex} \\;\\cdot\\; e_{ss} = ${steadyETex}`} />
               </div>
             </section>
           </div>
@@ -1020,58 +1366,39 @@ export const SecondOrderModule: React.FC = () => {
       )}
 
       {/* Main Layout Grid */}
-      <div
-        className={
-          fullscreenWindow
-            ? 'flex-1 flex flex-col'
-            : 'flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start'
-        }
-      >
+      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* Window 1: Parameters & Test Inputs */}
-        {(fullscreenWindow === null || fullscreenWindow === 'controls') && (
-          <aside
-            className={`${
-              fullscreenWindow === 'controls' ? 'flex-1' : 'lg:col-span-4 xl:col-span-3'
-            } bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg divide-y divide-slate-200 dark:divide-slate-800 overflow-hidden`}
-          >
-            <div className="px-4 py-2.5 flex items-center justify-between gap-2">
-              <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Parameters &amp; Test Inputs
-              </h2>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setK(1);
-                    setWn(2.5);
-                    setZeta(0.35);
-                    setSignal('step');
-                    setTSim(10);
-                    setShowRef(true);
-                  }}
-                  title="Reset parameters"
-                  className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 transition-colors"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>Reset</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => toggleFullscreen('controls')}
-                  aria-label={fullscreenWindow === 'controls' ? 'Exit fullscreen' : 'Fullscreen parameters window'}
-                  className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                >
-                  {fullscreenWindow === 'controls' ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-                </button>
-              </div>
-            </div>
+        <aside className="lg:col-span-4 xl:col-span-3 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg divide-y divide-slate-200 dark:divide-slate-800 overflow-hidden">
+          <div className="px-4 py-2.5 flex items-center justify-between gap-2">
+            <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Parameters &amp; Test Inputs
+            </h2>
+            <button
+              type="button"
+              onClick={() => {
+                setK(1);
+                setWn(2.5);
+                setZeta(0.35);
+                setSignal('step');
+                setTSim(10);
+                setShowRef(true);
+                setShowStepSpecs(true);
+                setSettlingBand('2%');
+              }}
+              title="Reset parameters"
+              className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 transition-colors"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Reset</span>
+            </button>
+          </div>
 
             <div className="p-4 space-y-4">
               {/* DC Gain K */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <label htmlFor="so-k" className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    DC Gain K
+                    DC Gain <Tex math="K" />
                   </label>
                   <input
                     id="so-k"
@@ -1101,7 +1428,7 @@ export const SecondOrderModule: React.FC = () => {
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <label htmlFor="so-wn" className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Natural Freq ωₙ <span className="text-slate-400 font-mono">(rad/s)</span>
+                    Natural Freq <Tex math="\omega_n\ (\text{rad/s})" />
                   </label>
                   <input
                     id="so-wn"
@@ -1132,7 +1459,7 @@ export const SecondOrderModule: React.FC = () => {
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <label htmlFor="so-zeta" className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Damping Ratio ζ
+                    Damping Ratio <Tex math="\zeta" />
                   </label>
                   <input
                     id="so-zeta"
@@ -1156,9 +1483,9 @@ export const SecondOrderModule: React.FC = () => {
                   aria-label="Damping ratio slider"
                   className="w-full lab-slider bg-slate-200 dark:bg-slate-700 cursor-pointer"
                 />
-                <div className="flex items-center justify-between text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                  <span>{regime}</span>
-                  <span>σ = {fmt(sigma, 2)}, ωd = {fmt(wd, 2)}</span>
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                  <span>{regimeNode}</span>
+                  <Tex math={`\\sigma = ${fmt(sigma, 2)},\\ \\omega_d = ${fmt(wd, 2)}`} />
                 </div>
               </div>
             </div>
@@ -1183,7 +1510,9 @@ export const SecondOrderModule: React.FC = () => {
                         }`}
                       >
                         <div className="text-xs font-semibold">{sig.label}</div>
-                        <div className="text-[10px] font-mono opacity-80">{sig.expr}</div>
+                        <div className="text-[11px] opacity-85">
+                          <Tex math={sig.exprTex} />
+                        </div>
                       </button>
                     );
                   })}
@@ -1193,7 +1522,7 @@ export const SecondOrderModule: React.FC = () => {
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <label htmlFor="so-tsim" className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Time Window T_sim <span className="text-slate-400 font-mono">(s)</span>
+                    Time Window <Tex math="T_{\text{sim}}\ (\text{s})" />
                   </label>
                   <input
                     id="so-tsim"
@@ -1221,81 +1550,86 @@ export const SecondOrderModule: React.FC = () => {
                 />
               </div>
 
-              <label className="flex items-center justify-between gap-2 cursor-pointer select-none">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Plot Reference Input r(t)
-                </span>
-                <input
-                  type="checkbox"
-                  checked={showRef}
-                  onChange={(e) => setShowRef(e.target.checked)}
-                  className="w-4 h-4 accent-sky-600 dark:accent-sky-400 rounded cursor-pointer"
-                />
-              </label>
+              <div className="space-y-2.5 pt-1 border-t border-slate-100 dark:border-slate-800/80">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Settling Criterion (<Tex math="t_s" />)
+                  </span>
+                  <div className="flex items-center gap-0.5 p-0.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                    {(['2%', '5%'] as const).map((band) => (
+                      <button
+                        key={band}
+                        type="button"
+                        onClick={() => setSettlingBand(band)}
+                        className={`px-2 py-0.5 text-xs rounded transition-colors ${
+                          settlingBand === band
+                            ? 'bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <Tex math={`\\pm ${band.replace('%', '\\%')}`} />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <label className="flex items-center justify-between gap-2 cursor-pointer select-none">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Plot Reference Input <Tex math="r(t)" />
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={showRef}
+                    onChange={(e) => setShowRef(e.target.checked)}
+                    className="w-4 h-4 accent-sky-600 dark:accent-sky-400 rounded cursor-pointer"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between gap-2 cursor-pointer select-none">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Show <Tex math="t_d,\, t_r,\, t_p,\, M_p,\, t_s" /> on Plot
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={showStepSpecs}
+                    onChange={(e) => setShowStepSpecs(e.target.checked)}
+                    className="w-4 h-4 accent-sky-600 dark:accent-sky-400 rounded cursor-pointer"
+                  />
+                </label>
+              </div>
             </div>
           </aside>
-        )}
 
         {/* Right Stage */}
-        {(fullscreenWindow === null ||
-          fullscreenWindow === 'splane' ||
-          fullscreenWindow === 'time' ||
-          fullscreenWindow === 'metrics') && (
-          <div
-            className={`${
-              fullscreenWindow ? 'flex-1 flex flex-col' : 'lg:col-span-8 xl:col-span-9 flex flex-col gap-4'
-            }`}
-          >
-            {/* Top Plots Row */}
-            {(fullscreenWindow === null ||
-              fullscreenWindow === 'splane' ||
-              fullscreenWindow === 'time') && (
-              <div
-                className={
-                  fullscreenWindow
-                    ? 'flex-1 flex flex-col'
-                    : 'grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch'
-                }
-              >
-                {/* Window 2: Complex s-Plane */}
-                {(fullscreenWindow === null || fullscreenWindow === 'splane') && (
-                  <section
-                    className={`${
-                      fullscreenWindow === 'splane' ? 'flex-1' : 'xl:col-span-5'
-                    } bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg flex flex-col overflow-hidden`}
-                  >
-                    <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-                      <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        Complex s-Plane Pole Map
-                      </h2>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button type="button" onClick={() => setSZoom((z) => Math.min(4, Number((z * 1.25).toFixed(2))))} aria-label="Zoom in s-plane" className="p-1.5 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors">
-                          <ZoomIn className="w-3.5 h-3.5" />
-                        </button>
-                        <button type="button" onClick={() => setSZoom((z) => Math.max(0.35, Number((z / 1.25).toFixed(2))))} aria-label="Zoom out s-plane" className="p-1.5 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors">
-                          <ZoomOut className="w-3.5 h-3.5" />
-                        </button>
-                        <button type="button" onClick={() => setSZoom(1)} aria-label="Reset s-plane zoom" className="p-1.5 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors">
-                          <RotateCcw className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => toggleFullscreen('splane')}
-                          aria-label={fullscreenWindow === 'splane' ? 'Exit fullscreen' : 'Fullscreen s-plane window'}
-                          className="ml-1 inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                        >
-                          {fullscreenWindow === 'splane' ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-                        </button>
-                      </div>
-                    </div>
+        <div className="lg:col-span-8 xl:col-span-9 flex flex-col gap-4">
+          {/* Top Plots Row */}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+            {/* Window 2: Complex s-Plane */}
+            <section className="xl:col-span-5 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg flex flex-col overflow-hidden">
+              <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Complex <Tex math="s" />-Plane Pole Map
+                </h2>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button type="button" onClick={() => setSZoom((z) => Math.min(4, Number((z * 1.25).toFixed(2))))} aria-label="Zoom in s-plane" className="p-1.5 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors">
+                    <ZoomIn className="w-3.5 h-3.5" />
+                  </button>
+                  <button type="button" onClick={() => setSZoom((z) => Math.max(0.35, Number((z / 1.25).toFixed(2))))} aria-label="Zoom out s-plane" className="p-1.5 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors">
+                    <ZoomOut className="w-3.5 h-3.5" />
+                  </button>
+                  <button type="button" onClick={() => setSZoom(1)} aria-label="Reset s-plane zoom" className="p-1.5 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors">
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
 
-                    <div className="relative flex-1 p-2 bg-slate-50/50 dark:bg-[#0B0E17]/60 flex items-center justify-center">
-                      <svg
-                        viewBox={`0 0 ${SW} ${SH}`}
-                        className={`w-full h-auto block select-none ${fullscreenWindow === 'splane' ? 'max-h-[72vh]' : ''}`}
-                        role="img"
-                        aria-label="2nd-order s-plane plot"
-                      >
+              <div className="relative flex-1 p-2 bg-slate-50/50 dark:bg-[#0B0E17]/60 flex items-center justify-center">
+                <svg
+                  viewBox={`0 0 ${SW} ${SH}`}
+                  className="w-full h-auto block select-none"
+                  role="img"
+                  aria-label="2nd-order s-plane plot"
+                >
                         <defs>
                           <clipPath id="so-splane-clip">
                             <rect x={SPAD.left} y={SPAD.top} width={SPLOT_W} height={SPLOT_H} />
@@ -1325,9 +1659,11 @@ export const SecondOrderModule: React.FC = () => {
                                 className="stroke-amber-600 dark:stroke-amber-400"
                                 strokeWidth={1.5}
                               />
-                              <text x={sOriginX - arcR - 6} y={sOriginY - 11} textAnchor="end" className="fill-amber-700 dark:fill-amber-300 font-mono text-[10px]">
-                                θ={fmt(dampingAngleDeg ?? 0, 1)}°
-                              </text>
+                              <foreignObject x={sOriginX - arcR - 78} y={sOriginY - 23} width={72} height={18} className="pointer-events-none overflow-visible">
+                                <div className="text-[10px] leading-none text-right whitespace-nowrap text-amber-700 dark:text-amber-300">
+                                  <Tex math={`\\theta = ${fmt(dampingAngleDeg ?? 0, 1)}^\\circ`} />
+                                </div>
+                              </foreignObject>
                             </g>
                           )}
                           <line x1={SPAD.left} y1={sOriginY} x2={SPAD.left + SPLOT_W} y2={sOriginY} className="stroke-slate-400 dark:stroke-slate-600" strokeWidth={1.5} />
@@ -1346,7 +1682,7 @@ export const SecondOrderModule: React.FC = () => {
                             const isRhp = p.re > 1e-6;
                             const isJw = Math.abs(p.re) <= 1e-6;
                             const strokeCls = isRhp ? 'stroke-rose-600 dark:stroke-rose-400' : isJw ? 'stroke-amber-600 dark:stroke-amber-400' : 'stroke-sky-600 dark:stroke-sky-400';
-                            const fillCls = isRhp ? 'fill-rose-700 dark:fill-rose-300' : isJw ? 'fill-amber-700 dark:fill-amber-300' : 'fill-sky-700 dark:fill-sky-300';
+                            const textCls = isRhp ? 'text-rose-700 dark:text-rose-300' : isJw ? 'text-amber-700 dark:text-amber-300' : 'text-sky-700 dark:text-sky-300';
                             const arm = hoveredPoleIdx === idx ? 7 : 5.5;
                             return (
                               <g key={idx} className="cursor-pointer" onMouseEnter={() => setHoveredPoleIdx(idx)} onMouseLeave={() => setHoveredPoleIdx(null)}>
@@ -1355,7 +1691,11 @@ export const SecondOrderModule: React.FC = () => {
                                 <line x1={px - arm} y1={py - arm} x2={px + arm} y2={py + arm} className={strokeCls} strokeWidth={2.5} strokeLinecap="round" />
                                 <line x1={px - arm} y1={py + arm} x2={px + arm} y2={py - arm} className={strokeCls} strokeWidth={2.5} strokeLinecap="round" />
                                 {p.multiplicity > 1 && (
-                                  <text x={px + 8} y={py - 6} className={`${fillCls} font-mono text-[10px] font-semibold`}>×{p.multiplicity}</text>
+                                  <foreignObject x={px + 8} y={py - 18} width={36} height={18} className="pointer-events-none overflow-visible">
+                                    <div className={`text-[10px] leading-none font-semibold whitespace-nowrap ${textCls}`}>
+                                      <Tex math={`\\times ${p.multiplicity}`} />
+                                    </div>
+                                  </foreignObject>
                                 )}
                               </g>
                             );
@@ -1368,13 +1708,27 @@ export const SecondOrderModule: React.FC = () => {
                         {syTicks.map((t) => (
                           <text key={`ly-${t}`} x={SPAD.left - 6} y={sToY(t) + 3} textAnchor="end" className="fill-slate-500 dark:fill-slate-400 font-mono text-[10px]">{t === 0 ? '0' : `${fmt(t, 1)}j`}</text>
                         ))}
-                        <text x={SPAD.left + SPLOT_W / 2} y={SH - 6} textAnchor="middle" className="fill-slate-600 dark:fill-slate-400 font-mono text-[11px]">Re(s) — σ (rad/s)</text>
-                        <text x={14} y={SPAD.top + SPLOT_H / 2} textAnchor="middle" transform={`rotate(-90 14 ${SPAD.top + SPLOT_H / 2})`} className="fill-slate-600 dark:fill-slate-400 font-mono text-[11px]">Im(s) — jω</text>
+                        <foreignObject x={SPAD.left + SPLOT_W / 2 - 90} y={SH - 20} width={180} height={18} className="pointer-events-none overflow-visible">
+                          <div className="text-[11px] leading-none text-center text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                            <Tex math="\operatorname{Re}(s) - \sigma\ (\text{rad/s})" />
+                          </div>
+                        </foreignObject>
+                        <g transform={`translate(14, ${SPAD.top + SPLOT_H / 2}) rotate(-90)`}>
+                          <foreignObject x={-65} y={-8} width={130} height={16} className="pointer-events-none overflow-visible">
+                            <div className="text-[11px] leading-none text-center text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                              <Tex math="\operatorname{Im}(s) - j\omega" />
+                            </div>
+                          </foreignObject>
+                        </g>
                       </svg>
 
                       {hoveredPoleIdx !== null && poles[hoveredPoleIdx] && (
-                        <div className="absolute top-3 left-14 pointer-events-none px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 text-xs font-mono tabular-nums text-slate-800 dark:text-slate-100 shadow-sm">
-                          s = {fmtComplex(poles[hoveredPoleIdx])}{poles[hoveredPoleIdx].multiplicity > 1 ? ` (×${poles[hoveredPoleIdx].multiplicity})` : ''}
+                        <div className="absolute top-3 left-14 pointer-events-none px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 text-xs text-slate-800 dark:text-slate-100 shadow-sm">
+                          <Tex
+                            math={`s = ${fmtComplexTex(poles[hoveredPoleIdx])}${
+                              poles[hoveredPoleIdx].multiplicity > 1 ? `\\ (\\times ${poles[hoveredPoleIdx].multiplicity})` : ''
+                            }`}
+                          />
                         </div>
                       )}
                     </div>
@@ -1384,7 +1738,7 @@ export const SecondOrderModule: React.FC = () => {
                       {poles.map((p, i) => (
                         <span
                           key={i}
-                          className={`font-mono tabular-nums ${
+                          className={`${
                             p.re > 1e-6
                               ? 'text-rose-600 dark:text-rose-400'
                               : Math.abs(p.re) <= 1e-6
@@ -1392,55 +1746,49 @@ export const SecondOrderModule: React.FC = () => {
                               : 'text-sky-700 dark:text-sky-400'
                           }`}
                         >
-                          s<sub>{i + 1}</sub> = {fmtComplex(p)}{p.multiplicity > 1 ? ` (×${p.multiplicity})` : ''}
+                          <Tex math={`s_{${i + 1}} = ${fmtComplexTex(p)}${p.multiplicity > 1 ? `\\ (\\times ${p.multiplicity})` : ''}`} />
                         </span>
                       ))}
                     </div>
                   </section>
-                )}
 
                 {/* Window 3: Time-Domain Response */}
-                {(fullscreenWindow === null || fullscreenWindow === 'time') && (
-                  <section
-                    className={`${
-                      fullscreenWindow === 'time' ? 'flex-1' : 'xl:col-span-7'
-                    } bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg flex flex-col overflow-hidden`}
-                  >
-                    <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
-                      <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        Time-Domain Response y(t)
-                      </h2>
-                      <div className="flex items-center gap-4 text-xs text-slate-600 dark:text-slate-300 shrink-0">
+                <section className="xl:col-span-7 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg flex flex-col overflow-hidden">
+                  <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
+                    <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      Time-Domain Response <Tex math="y(t)" />
+                    </h2>
+                    <div className="flex items-center gap-3 text-xs text-slate-600 dark:text-slate-300 shrink-0 flex-wrap justify-end">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-4 h-0.5 bg-sky-600 dark:bg-sky-400 inline-block" />
+                        <Tex math="y(t)" />
+                      </span>
+                      {showRef && (
                         <span className="inline-flex items-center gap-1.5">
-                          <span className="w-4 h-0.5 bg-sky-600 dark:bg-sky-400 inline-block" />
-                          <span>y(t)</span>
+                          <span className="w-4 h-0 border-t-2 border-dashed border-amber-600 dark:border-amber-400 inline-block" />
+                          <Tex math="r(t)" />
                         </span>
-                        {showRef && (
-                          <span className="inline-flex items-center gap-1.5">
-                            <span className="w-4 h-0 border-t-2 border-dashed border-amber-600 dark:border-amber-400 inline-block" />
-                            <span>r(t)</span>
-                          </span>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => toggleFullscreen('time')}
-                          aria-label={fullscreenWindow === 'time' ? 'Exit fullscreen' : 'Fullscreen time response window'}
-                          className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                        >
-                          {fullscreenWindow === 'time' ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-                        </button>
-                      </div>
+                      )}
+                      {showStepSpecs && signal === 'step' && stability === 'stable' && Math.abs(K) > 1e-6 && (
+                        <span className="hidden sm:inline-flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                          <span className="text-violet-600 dark:text-violet-400">● <Tex math="t_d" /></span>
+                          <span className="text-teal-600 dark:text-teal-400">● <Tex math="t_r" /></span>
+                          <span className="text-rose-600 dark:text-rose-400">● <Tex math="t_p/M_p" /></span>
+                          <span className="text-emerald-600 dark:text-emerald-400">● <Tex math="t_s" /></span>
+                        </span>
+                      )}
                     </div>
+                  </div>
 
-                    <div className="relative flex-1 p-2 bg-slate-50/50 dark:bg-[#0B0E17]/60 flex items-center justify-center">
-                      <svg
-                        viewBox={`0 0 ${TW} ${TH}`}
-                        className={`w-full h-auto block select-none cursor-crosshair ${fullscreenWindow === 'time' ? 'max-h-[72vh]' : ''}`}
-                        onMouseMove={handleTimeHover}
-                        onMouseLeave={() => setHoverIdx(null)}
-                        role="img"
-                        aria-label="2nd-order time response chart"
-                      >
+                  <div className="relative flex-1 p-2 bg-slate-50/50 dark:bg-[#0B0E17]/60 flex items-center justify-center">
+                    <svg
+                      viewBox={`0 0 ${TW} ${TH}`}
+                      className="w-full h-auto block select-none cursor-crosshair"
+                      onMouseMove={handleTimeHover}
+                      onMouseLeave={() => setHoverT(null)}
+                      role="img"
+                      aria-label="2nd-order time response chart"
+                    >
                         <defs>
                           <clipPath id="so-time-clip">
                             <rect x={TPAD.left} y={TPAD.top} width={TPLOT_W} height={TPLOT_H} />
@@ -1459,11 +1807,14 @@ export const SecondOrderModule: React.FC = () => {
                           {stability === 'stable' && signal === 'step' && Math.abs(K) > 1e-6 && (
                             <rect
                               x={TPAD.left}
-                              y={Math.min(tToY(K * 1.02), tToY(K * 0.98))}
+                              y={Math.min(tToY(K * (1 + settlingTolFrac)), tToY(K * (1 - settlingTolFrac)))}
                               width={TPLOT_W}
-                              height={Math.max(1, Math.abs(tToY(K * 0.98) - tToY(K * 1.02)))}
-                              className="fill-emerald-500/10 dark:fill-emerald-400/10"
+                              height={Math.max(1, Math.abs(tToY(K * (1 - settlingTolFrac)) - tToY(K * (1 + settlingTolFrac))))}
+                              className="fill-emerald-500/12 dark:fill-emerald-400/12"
                             />
+                          )}
+                          {stability === 'stable' && signal === 'step' && Math.abs(K) > 1e-6 && showStepSpecs && (!showRef || Math.abs(K - 1) > 1e-6) && (
+                            <line x1={TPAD.left} y1={tToY(K)} x2={TPAD.left + TPLOT_W} y2={tToY(K)} strokeDasharray="4 4" className="stroke-slate-400/70 dark:stroke-slate-500/70" strokeWidth={1} />
                           )}
                           {showRef && signal === 'impulse' && (
                             <g>
@@ -1475,14 +1826,102 @@ export const SecondOrderModule: React.FC = () => {
                             <path d={rPath} fill="none" strokeDasharray="6 4" className="stroke-amber-600/80 dark:stroke-amber-400/80" strokeWidth={1.75} />
                           )}
                           <path d={yPath} fill="none" className="stroke-sky-600 dark:stroke-sky-400" strokeWidth={2.25} strokeLinejoin="round" />
-                          {signal === 'step' && stepMetrics.peakTime !== null && stepMetrics.peakValue !== null && stepMetrics.peakTime <= tBounds.tMax && (
+
+                          {/* Step Transient Parameter Overlays (td, tr, tp, Mp, ts) */}
+                          {showStepSpecs && signal === 'step' && stability === 'stable' && Math.abs(K) > 1e-6 && (
                             <g>
-                              <circle cx={tToX(stepMetrics.peakTime)} cy={tToY(stepMetrics.peakValue)} r={4} className="fill-white dark:fill-slate-900 stroke-sky-600 dark:stroke-sky-400" strokeWidth={2} />
-                              <text x={tToX(stepMetrics.peakTime) + 6} y={Math.max(TPAD.top + 12, tToY(stepMetrics.peakValue) - 6)} className="fill-sky-700 dark:fill-sky-300 font-mono text-[10px]">
-                                Peak ({fmt(stepMetrics.peakTime, 2)}s, {fmt(stepMetrics.peakValue, 2)})
-                              </text>
+                              {stepMetrics.t10 !== null && stepMetrics.t90 !== null && stepMetrics.riseTime !== null && stepMetrics.t90 <= tBounds.tMax && (() => {
+                                const x10 = tToX(stepMetrics.t10);
+                                const x90 = tToX(stepMetrics.t90);
+                                const y10 = tToY(0.1 * K);
+                                const y90 = tToY(0.9 * K);
+                                const putRight = x90 + 6 <= TPAD.left + TPLOT_W - 68;
+                                const labelX = putRight ? x90 + 6 : x10 - 6;
+                                const labelY = Math.max(TPAD.top + 12, Math.min(TPAD.top + TPLOT_H - 6, y10 + 3));
+                                return (
+                                  <g>
+                                    <line x1={x90} y1={y90} x2={x90} y2={y10} strokeDasharray="3 2" className="stroke-teal-600/75 dark:stroke-teal-400/75" strokeWidth={1.25} />
+                                    <line x1={x10} y1={y10} x2={x90} y2={y10} className="stroke-teal-600 dark:stroke-teal-400" strokeWidth={1.5} />
+                                    <line x1={x10} y1={y10 - 4} x2={x10} y2={y10 + 4} className="stroke-teal-600 dark:stroke-teal-400" strokeWidth={1.5} />
+                                    <line x1={x90} y1={y10 - 4} x2={x90} y2={y10 + 4} className="stroke-teal-600 dark:stroke-teal-400" strokeWidth={1.5} />
+                                    <circle cx={x10} cy={y10} r={3} className="fill-teal-600 dark:fill-teal-400 stroke-white dark:stroke-slate-950" strokeWidth={1} />
+                                    <circle cx={x90} cy={y90} r={3} className="fill-teal-600 dark:fill-teal-400 stroke-white dark:stroke-slate-950" strokeWidth={1} />
+                                    <foreignObject x={putRight ? labelX : labelX - 110} y={labelY - 12} width={110} height={18} className="pointer-events-none overflow-visible">
+                                      <div className={`text-[10px] leading-none whitespace-nowrap text-teal-700 dark:text-teal-300 ${putRight ? 'text-left' : 'text-right'}`}>
+                                        <Tex math={`t_r = ${fmt(stepMetrics.riseTime, 2)}\\,\\text{s}`} />
+                                      </div>
+                                    </foreignObject>
+                                  </g>
+                                );
+                              })()}
+
+                              {stepMetrics.delayTime !== null && stepMetrics.delayTime <= tBounds.tMax && (() => {
+                                const xTd = tToX(stepMetrics.delayTime);
+                                const yTd = tToY(0.5 * K);
+                                const yBase = Math.max(TPAD.top, Math.min(TPAD.top + TPLOT_H, tToY(0)));
+                                const putLeft = xTd - TPAD.left > 65;
+                                const labelX = putLeft ? xTd - 7 : xTd + 7;
+                                const labelY = Math.max(TPAD.top + 12, Math.min(TPAD.top + TPLOT_H - 6, yTd - 2));
+                                return (
+                                  <g>
+                                    <line x1={xTd} y1={yBase} x2={xTd} y2={yTd} strokeDasharray="3 2" className="stroke-violet-600/75 dark:stroke-violet-400/75" strokeWidth={1.25} />
+                                    <circle cx={xTd} cy={yTd} r={3.5} className="fill-violet-600 dark:fill-violet-400 stroke-white dark:stroke-slate-950" strokeWidth={1.25} />
+                                    <foreignObject x={putLeft ? labelX - 110 : labelX} y={labelY - 12} width={110} height={18} className="pointer-events-none overflow-visible">
+                                      <div className={`text-[10px] leading-none whitespace-nowrap text-violet-700 dark:text-violet-300 ${putLeft ? 'text-right' : 'text-left'}`}>
+                                        <Tex math={`t_d = ${fmt(stepMetrics.delayTime, 2)}\\,\\text{s}`} />
+                                      </div>
+                                    </foreignObject>
+                                  </g>
+                                );
+                              })()}
+
+                              {stepMetrics.peakTime !== null && stepMetrics.peakValue !== null && stepMetrics.peakTime <= tBounds.tMax && (() => {
+                                const xTp = tToX(stepMetrics.peakTime);
+                                const yPeak = tToY(stepMetrics.peakValue);
+                                const yK = tToY(K);
+                                const yBase = Math.max(TPAD.top, Math.min(TPAD.top + TPLOT_H, tToY(0)));
+                                const putRight = xTp + 126 <= TPAD.left + TPLOT_W;
+                                const labelX = putRight ? xTp + 7 : xTp - 7;
+                                const labelY = K > 0
+                                  ? Math.max(TPAD.top + 13, yPeak - 6)
+                                  : Math.min(TPAD.top + TPLOT_H - 6, yPeak + 13);
+                                return (
+                                  <g>
+                                    <line x1={xTp} y1={yBase} x2={xTp} y2={yK} strokeDasharray="3 2" className="stroke-rose-500/55 dark:stroke-rose-400/55" strokeWidth={1.15} />
+                                    <line x1={xTp} y1={yK} x2={xTp} y2={yPeak} className="stroke-rose-600 dark:stroke-rose-400" strokeWidth={1.6} />
+                                    <line x1={xTp - 4} y1={yK} x2={xTp + 4} y2={yK} className="stroke-rose-600 dark:stroke-rose-400" strokeWidth={1.4} />
+                                    <circle cx={xTp} cy={yPeak} r={4} className="fill-rose-600 dark:fill-rose-400 stroke-white dark:stroke-slate-950" strokeWidth={1.5} />
+                                    <foreignObject x={putRight ? labelX : labelX - 165} y={labelY - 12} width={165} height={18} className="pointer-events-none overflow-visible">
+                                      <div className={`text-[10px] leading-none whitespace-nowrap text-rose-700 dark:text-rose-300 ${putRight ? 'text-left' : 'text-right'}`}>
+                                        <Tex math={`t_p = ${fmt(stepMetrics.peakTime, 2)}\\,\\text{s} \\cdot M_p = ${fmt(stepMetrics.percentOvershoot ?? 0, 1)}\\%`} />
+                                      </div>
+                                    </foreignObject>
+                                  </g>
+                                );
+                              })()}
+
+                              {stepMetrics.settlingTime !== null && stepMetrics.settlingY !== null && stepMetrics.settlingTime <= tBounds.tMax && (() => {
+                                const xTs = tToX(stepMetrics.settlingTime);
+                                const yTs = tToY(stepMetrics.settlingY);
+                                const yBase = Math.max(TPAD.top, Math.min(TPAD.top + TPLOT_H, tToY(0)));
+                                const putRight = xTs + 70 <= TPAD.left + TPLOT_W;
+                                const labelX = putRight ? xTs + 6 : xTs - 6;
+                                const labelY = Math.max(TPAD.top + 14, Math.min(TPAD.top + TPLOT_H - 8, tToY(0.72 * K)));
+                                return (
+                                  <g>
+                                    <line x1={xTs} y1={yBase} x2={xTs} y2={yTs} strokeDasharray="3 2" className="stroke-emerald-600/80 dark:stroke-emerald-400/80" strokeWidth={1.35} />
+                                    <circle cx={xTs} cy={yTs} r={3.5} className="fill-emerald-600 dark:fill-emerald-400 stroke-white dark:stroke-slate-950" strokeWidth={1.25} />
+                                    <foreignObject x={putRight ? labelX : labelX - 110} y={labelY - 12} width={110} height={18} className="pointer-events-none overflow-visible">
+                                      <div className={`text-[10px] leading-none whitespace-nowrap text-emerald-700 dark:text-emerald-300 ${putRight ? 'text-left' : 'text-right'}`}>
+                                        <Tex math={`t_s = ${fmt(stepMetrics.settlingTime, 2)}\\,\\text{s}`} />
+                                      </div>
+                                    </foreignObject>
+                                  </g>
+                                );
+                              })()}
                             </g>
                           )}
+
                           {hovered && (
                             <g>
                               <line x1={tToX(hovered.t)} y1={TPAD.top} x2={tToX(hovered.t)} y2={TPAD.top + TPLOT_H} className="stroke-slate-500/70" strokeWidth={1} strokeDasharray="2 2" />
@@ -1500,19 +1939,29 @@ export const SecondOrderModule: React.FC = () => {
                         {tyTicks.map((y) => (
                           <text key={`ly-${y}`} x={TPAD.left - 6} y={tToY(y) + 3} textAnchor="end" className="fill-slate-500 dark:fill-slate-400 font-mono text-[10px]">{fmt(y, 2)}</text>
                         ))}
-                        <text x={TPAD.left + TPLOT_W / 2} y={TH - 6} textAnchor="middle" className="fill-slate-600 dark:fill-slate-400 font-mono text-[11px]">Time t (s)</text>
+                        <foreignObject x={TPAD.left + TPLOT_W / 2 - 60} y={TH - 20} width={120} height={18} className="pointer-events-none overflow-visible">
+                          <div className="text-[11px] leading-none text-center text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                            Time <Tex math="t\ (\text{s})" />
+                          </div>
+                        </foreignObject>
                         <text x={14} y={TPAD.top + TPLOT_H / 2} textAnchor="middle" transform={`rotate(-90 14 ${TPAD.top + TPLOT_H / 2})`} className="fill-slate-600 dark:fill-slate-400 font-mono text-[11px]">Amplitude</text>
                       </svg>
 
-                      <div className="absolute top-3 right-4 pointer-events-none px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 text-[11px] font-mono tabular-nums text-slate-700 dark:text-slate-200 shadow-sm flex items-center gap-3">
+                      <div className="absolute top-3 right-4 pointer-events-none px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 text-[11px] text-slate-700 dark:text-slate-200 shadow-sm flex items-center gap-3">
                         {hovered ? (
                           <>
-                            <span>t={fmtFixed(hovered.t, 2)}s</span>
-                            <span className="text-sky-700 dark:text-sky-400">y={fmtFixed(hovered.y, 3)}</span>
+                            <Tex math={`t = ${fmtFixed(hovered.t, 2)}\\,\\text{s}`} />
+                            <span className="text-sky-700 dark:text-sky-400">
+                              <Tex math={`y = ${fmtFixed(hovered.y, 3)}`} />
+                            </span>
                             {showRef && signal !== 'impulse' && (
                               <>
-                                <span className="text-amber-700 dark:text-amber-400">r={fmtFixed(hovered.r, 3)}</span>
-                                <span className="text-slate-500 dark:text-slate-400">e={fmtFixed(hovered.e, 3)}</span>
+                                <span className="text-amber-700 dark:text-amber-400">
+                                  <Tex math={`r = ${fmtFixed(hovered.r, 3)}`} />
+                                </span>
+                                <span className="text-slate-500 dark:text-slate-400">
+                                  <Tex math={`e = ${fmtFixed(hovered.e, 3)}`} />
+                                </span>
                               </>
                             )}
                           </>
@@ -1524,42 +1973,49 @@ export const SecondOrderModule: React.FC = () => {
                       </div>
                     </div>
 
-                    <div className="px-4 py-2.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                      <span>{signal === 'step' && stability === 'stable' ? 'Shaded band indicates ±2% steady-state tolerance' : 'RK4 state-space LTI integration'}</span>
-                      {stepMetrics.settlingTime !== null && signal === 'step' && (
-                        <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
-                          tₛ (2%) = {fmtFixed(stepMetrics.settlingTime, 3)} s
+                    <div className="px-4 py-2.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                      <span>
+                        {signal === 'step' && stability === 'stable' ? (
+                          <>
+                            Shaded band indicates <Tex math={`\\pm ${settlingBand.replace('%', '\\%')}`} /> steady-state tolerance
+                          </>
+                        ) : (
+                          'RK4 state-space LTI integration'
+                        )}
+                      </span>
+                      {stability === 'stable' && Math.abs(K) > 1e-6 && (
+                        <span className="text-slate-600 dark:text-slate-300">
+                          <Tex
+                            math={`${
+                              stepMetrics.delayTime !== null ? `t_d = ${fmtFixed(stepMetrics.delayTime, 2)}\\,\\text{s}` : 't_d = \\text{—}'
+                            } \\cdot ${
+                              stepMetrics.riseTime !== null ? `t_r = ${fmtFixed(stepMetrics.riseTime, 2)}\\,\\text{s}` : 't_r = \\text{—}'
+                            } \\cdot ${
+                              stepMetrics.peakTime !== null ? `t_p = ${fmtFixed(stepMetrics.peakTime, 2)}\\,\\text{s}` : 't_p = \\text{—}'
+                            } \\cdot ${
+                              stepMetrics.percentOvershoot !== null ? `M_p = ${fmtFixed(stepMetrics.percentOvershoot, 1)}\\%` : 'M_p = \\text{—}'
+                            } \\cdot ${
+                              stepMetrics.settlingTime !== null
+                                ? `t_s(${settlingBand.replace('%', '\\%')}) = ${fmtFixed(stepMetrics.settlingTime, 2)}\\,\\text{s}`
+                                : 't_s = \\text{—}'
+                            }`}
+                          />
                         </span>
                       )}
                     </div>
                   </section>
-                )}
               </div>
-            )}
 
             {/* Window 4: Metrics & Analytical Connection */}
-            {(fullscreenWindow === null || fullscreenWindow === 'metrics') && (
-              <section
-                className={`${
-                  fullscreenWindow === 'metrics' ? 'flex-1' : ''
-                } bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg divide-y divide-slate-200 dark:divide-slate-800 overflow-hidden`}
-              >
-                <div className="px-4 py-2.5 flex items-center justify-between gap-2">
-                  <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Analytical Connection &amp; Metrics
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => toggleFullscreen('metrics')}
-                    aria-label={fullscreenWindow === 'metrics' ? 'Exit fullscreen' : 'Fullscreen metrics window'}
-                    className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                  >
-                    {fullscreenWindow === 'metrics' ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-                  </button>
-                </div>
+            <section className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg divide-y divide-slate-200 dark:divide-slate-800 overflow-hidden">
+              <div className="px-4 py-2.5 flex items-center justify-between gap-2">
+                <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Analytical Connection &amp; Metrics
+                </h2>
+              </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
-                  <div className="p-3.5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-slate-200 dark:bg-slate-800">
+                  <div className="p-3.5 bg-white dark:bg-[#111827]">
                     <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Stability &amp; Regime</div>
                     <div className={`mt-1 text-sm font-semibold ${
                       stability === 'stable'
@@ -1570,58 +2026,124 @@ export const SecondOrderModule: React.FC = () => {
                     }`}>
                       {stability === 'stable' ? '● Stable (LHP)' : stability === 'marginally-stable' ? '▲ Marginally Stable' : '✖ Unstable (RHP)'}
                     </div>
-                    <div className="mt-0.5 text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">{regime}</div>
+                    <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">{regimeNode}</div>
                   </div>
 
-                  <div className="p-3.5">
-                    <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Rise Time tᵣ (10–90%)</div>
-                    <div className="mt-1 text-lg font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                      {stepMetrics.riseTime !== null ? fmtFixed(stepMetrics.riseTime, 3) : '—'}
-                      {stepMetrics.riseTime !== null && <span className="text-xs font-normal text-slate-400 ml-1">s</span>}
+                  <div className="p-3.5 bg-white dark:bg-[#111827]">
+                    <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Delay Time <Tex math="t_d\ (50\%)" />
                     </div>
-                    <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">Step transition</div>
-                  </div>
-
-                  <div className="p-3.5">
-                    <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Settling Time tₛ (2%)</div>
-                    <div className="mt-1 text-lg font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                      {stepMetrics.settlingTime !== null ? fmtFixed(stepMetrics.settlingTime, 3) : '—'}
-                      {stepMetrics.settlingTime !== null && <span className="text-xs font-normal text-slate-400 ml-1">s</span>}
+                    <div className="mt-1 text-lg font-semibold text-slate-900 dark:text-slate-100">
+                      {stepMetrics.delayTime !== null ? (
+                        <Tex math={`${fmtFixed(stepMetrics.delayTime, 3)}\\,\\text{s}`} />
+                      ) : (
+                        <Tex math="\text{—}" />
+                      )}
                     </div>
-                    <div className="mt-0.5 text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                      {stability === 'stable' ? `|σ|_min = ${fmt(Math.min(...poles.map((p) => Math.abs(p.re))), 2)}` : 'No decay'}
+                    <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      <Tex math="50\%" /> step crossing
                     </div>
                   </div>
 
-                  <div className="p-3.5">
-                    <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Peak Time tₚ</div>
-                    <div className="mt-1 text-lg font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                      {stepMetrics.peakTime !== null ? fmtFixed(stepMetrics.peakTime, 3) : '—'}
-                      {stepMetrics.peakTime !== null && <span className="text-xs font-normal text-slate-400 ml-1">s</span>}
+                  <div className="p-3.5 bg-white dark:bg-[#111827]">
+                    <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Rise Time <Tex math="t_r\ (10\text{–}90\%)" />
                     </div>
-                    <div className="mt-0.5 text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                      {stepMetrics.peakValue !== null ? `y_peak = ${fmtFixed(stepMetrics.peakValue, 3)}` : 'No overshoot'}
+                    <div className="mt-1 text-lg font-semibold text-slate-900 dark:text-slate-100">
+                      {stepMetrics.riseTime !== null ? (
+                        <Tex math={`${fmtFixed(stepMetrics.riseTime, 3)}\\,\\text{s}`} />
+                      ) : (
+                        <Tex math="\text{—}" />
+                      )}
                     </div>
-                  </div>
-
-                  <div className="p-3.5">
-                    <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Overshoot %OS</div>
-                    <div className="mt-1 text-lg font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                      {stepMetrics.percentOvershoot !== null ? fmtFixed(stepMetrics.percentOvershoot, 2) : '—'}
-                      {stepMetrics.percentOvershoot !== null && <span className="text-xs font-normal text-slate-400 ml-1">%</span>}
-                    </div>
-                    <div className="mt-0.5 text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                      {dampingAngleDeg !== null ? `θ = ${fmt(dampingAngleDeg, 1)}°` : 'Real poles'}
+                    <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      <Tex math="10\% \to 90\%" /> transition
                     </div>
                   </div>
 
-                  <div className="p-3.5">
-                    <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Steady-State y_ss / e_ss</div>
-                    <div className="mt-1 text-sm font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100 truncate">
-                      y={steadyY}
+                  <div className="p-3.5 bg-white dark:bg-[#111827]">
+                    <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Peak Time <Tex math="t_p" />
                     </div>
-                    <div className="mt-0.5 text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
-                      e_ss={steadyE} · {steadyNote}
+                    <div className="mt-1 text-lg font-semibold text-slate-900 dark:text-slate-100">
+                      {stepMetrics.peakTime !== null ? (
+                        <Tex math={`${fmtFixed(stepMetrics.peakTime, 3)}\\,\\text{s}`} />
+                      ) : (
+                        <Tex math="\text{—}" />
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      {stepMetrics.peakValue !== null ? (
+                        <Tex math={`y_{\\text{peak}} = ${fmtFixed(stepMetrics.peakValue, 3)}`} />
+                      ) : (
+                        'No overshoot'
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 bg-white dark:bg-[#111827]">
+                    <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Max Overshoot <Tex math="M_p\ (\%\text{OS})" />
+                    </div>
+                    <div className="mt-1 text-lg font-semibold text-slate-900 dark:text-slate-100">
+                      {stepMetrics.percentOvershoot !== null ? (
+                        <Tex math={`${fmtFixed(stepMetrics.percentOvershoot, 2)}\\%`} />
+                      ) : (
+                        <Tex math="\text{—}" />
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      {stepMetrics.overshootAbs !== null ? (
+                        <Tex math={`\\Delta y = +${fmtFixed(stepMetrics.overshootAbs, 3)}`} />
+                      ) : (
+                        'Unbounded / osc.'
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 bg-white dark:bg-[#111827]">
+                    <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Settling Time <Tex math={`t_s\\ (${settlingBand.replace('%', '\\%')})`} />
+                    </div>
+                    <div className="mt-1 text-lg font-semibold text-slate-900 dark:text-slate-100">
+                      {stepMetrics.settlingTime !== null ? (
+                        <Tex math={`${fmtFixed(stepMetrics.settlingTime, 3)}\\,\\text{s}`} />
+                      ) : (
+                        <Tex math="\text{—}" />
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      {stability === 'stable' ? (
+                        <Tex math={`|\\sigma|_{\\min} = ${fmt(Math.min(...poles.map((p) => Math.abs(p.re))), 2)}`} />
+                      ) : (
+                        'No decay'
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 bg-white dark:bg-[#111827]">
+                    <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Frequency &amp; Angle</div>
+                    <div className="mt-1 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      <Tex math={`\\omega_d = ${fmtFixed(wd, 3)}\\,\\text{rad/s}`} />
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      {dampingAngleDeg !== null ? (
+                        <Tex math={`\\theta = ${fmt(dampingAngleDeg, 1)}^\\circ`} />
+                      ) : (
+                        'Real poles'
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 bg-white dark:bg-[#111827]">
+                    <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Steady-State <Tex math="y_{ss} / e_{ss}" />
+                    </div>
+                    <div className="mt-1 text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      <Tex math={`y = ${steadyYTex}`} />
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      <Tex math={`e_{ss} = ${steadyETex}`} /> · {steadyNote}
                     </div>
                   </div>
                 </div>
@@ -1645,9 +2167,7 @@ export const SecondOrderModule: React.FC = () => {
                   </ul>
                 </div>
               </section>
-            )}
           </div>
-        )}
       </div>
     </div>
   );

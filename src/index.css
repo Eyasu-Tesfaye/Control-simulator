@@ -20,6 +20,15 @@
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+
+  .katex {
+    font-size: 1.03em;
+    line-height: 1.15;
+  }
+
+  .katex-display {
+    margin: 0;
+  }
 }
 
 input[type="range"].lab-slider {
