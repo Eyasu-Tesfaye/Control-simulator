@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import katex from 'katex';
-import { Maximize2, Minimize2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
+import { Hand, Maximize2, Minimize2, Pause, Play, RotateCcw, Search, ZoomIn, ZoomOut } from 'lucide-react';
 
 type TestSignal = 'impulse' | 'step' | 'ramp' | 'parabolic';
+type SimRunState = 'ready' | 'running' | 'paused' | 'completed';
 
 interface DataPoint {
   t: number;
@@ -116,9 +117,41 @@ export const FirstOrderModule: React.FC = () => {
   const [showStepSpecs, setShowStepSpecs] = useState<boolean>(true);
   const [settlingBand, setSettlingBand] = useState<'2%' | '5%'>('2%');
   const [sZoom, setSZoom] = useState<number>(1);
+  const [sPan, setSPan] = useState<{ re: number; im: number }>({ re: 0, im: 0 });
   const [poleHovered, setPoleHovered] = useState<boolean>(false);
   const [hoverT, setHoverT] = useState<number | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+
+  // Playback & Time Cursor state
+  const [simState, setSimState] = useState<SimRunState>('ready');
+  const [playbackCount, setPlaybackCount] = useState<number>(Infinity);
+  const [cursorTime, setCursorTime] = useState<number>(2.0);
+
+  // Time-chart Zoom & Pan state
+  const [timeDragMode, setTimeDragMode] = useState<'pan' | 'zoom'>('pan');
+  const [tZoomView, setTZoomView] = useState<{ tMin: number; tMax: number; yMin: number; yMax: number } | null>(null);
+  const [boxSelect, setBoxSelect] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+
+  const sNormalSvgRef = useRef<SVGSVGElement | null>(null);
+  const sFsSvgRef = useRef<SVGSVGElement | null>(null);
+  const tNormalSvgRef = useRef<SVGSVGElement | null>(null);
+  const tFsSvgRef = useRef<SVGSVGElement | null>(null);
+
+  const sDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origRe: number;
+    origIm: number;
+  } | null>(null);
+
+  const tDragRef = useRef<{
+    pointerId: number;
+    mode: 'pan' | 'zoom';
+    startX: number;
+    startY: number;
+    origView: { tMin: number; tMax: number; yMin: number; yMax: number };
+  } | null>(null);
 
   useEffect(() => {
     if (!isFullscreen) return;
@@ -155,6 +188,82 @@ export const FirstOrderModule: React.FC = () => {
     }
     return { points, diverged };
   }, [K, safeTau, signal, tSim]);
+
+  useEffect(() => {
+    setCursorTime((prev) => Math.min(tSim, prev));
+  }, [tSim]);
+
+  useEffect(() => {
+    if (simState !== 'running') return;
+    const total = simData.points.length;
+    if (total === 0) return;
+
+    const timer = window.setInterval(() => {
+      setPlaybackCount((prev) => {
+        const stepInc = Math.max(1, Math.ceil(total / 75));
+        const next = (Number.isFinite(prev) ? prev : 1) + stepInc;
+        if (next >= total) {
+          setSimState('completed');
+          setCursorTime(tSim);
+          return total;
+        }
+        const sample = simData.points[Math.max(0, next - 1)];
+        if (sample) setCursorTime(sample.t);
+        return next;
+      });
+    }, 30);
+
+    return () => window.clearInterval(timer);
+  }, [simState, simData.points, tSim]);
+
+  const visiblePoints = useMemo(() => {
+    if (simState === 'running' || simState === 'paused') {
+      const count = Math.max(2, Math.min(simData.points.length, playbackCount));
+      return simData.points.slice(0, count);
+    }
+    return simData.points;
+  }, [simState, simData.points, playbackCount]);
+
+  const currentVisibleT = visiblePoints[visiblePoints.length - 1]?.t ?? tSim;
+
+  const cursorSample = useMemo<DataPoint | null>(() => {
+    if (simData.points.length === 0) return null;
+    const tC = Math.max(0, Math.min(tSim, cursorTime));
+    let y = evalFirstOrderOutput(K, safeTau, signal, tC);
+    if (!Number.isFinite(y) || Math.abs(y) > 1e5) {
+      y = Math.sign(y || 1) * 1e5;
+    }
+    const r = evalReference(signal, tC);
+    return { t: tC, y, r, e: r - y };
+  }, [simData.points.length, cursorTime, tSim, K, safeTau, signal]);
+
+  const reactivatePlayback = () => {
+    if (simState === 'running' || simState === 'paused') {
+      setSimState('ready');
+      setPlaybackCount(Infinity);
+    }
+  };
+
+  const handlePlay = () => {
+    setPlaybackCount(2);
+    setCursorTime(0);
+    setSimState('running');
+  };
+
+  const handlePause = () => {
+    if (simState === 'running') setSimState('paused');
+  };
+
+  const handleResume = () => {
+    if (simState === 'paused') setSimState('running');
+  };
+
+  const statusMeta: Record<SimRunState, { label: string; colorClass: string }> = {
+    ready: { label: '● Ready', colorClass: 'text-emerald-700 dark:text-emerald-400' },
+    running: { label: '▶ Running', colorClass: 'text-sky-700 dark:text-sky-400' },
+    paused: { label: '⏸ Paused', colorClass: 'text-amber-700 dark:text-amber-400' },
+    completed: { label: '✓ Completed', colorClass: 'text-emerald-700 dark:text-emerald-400' },
+  };
 
   // Analytical 1st-order step transient parameters
   const hasStepMetrics = isStable && Math.abs(K) > 1e-6;
@@ -339,12 +448,12 @@ export const FirstOrderModule: React.FC = () => {
     const halfSpanY = Math.max(neededSpanX / (2 * aspect), 2.4) / sZoom;
     const totalSpanX = 2 * halfSpanY * aspect;
     return {
-      xMin: -totalSpanX * lhpFrac,
-      xMax: totalSpanX * rhpFrac,
-      yMin: -halfSpanY,
-      yMax: halfSpanY,
+      xMin: -totalSpanX * lhpFrac + sPan.re,
+      xMax: totalSpanX * rhpFrac + sPan.re,
+      yMin: -halfSpanY + sPan.im,
+      yMax: halfSpanY + sPan.im,
     };
-  }, [poleRe, sZoom, SPLOT_W, SPLOT_H]);
+  }, [poleRe, sZoom, sPan, SPLOT_W, SPLOT_H]);
 
   const sToX = (re: number) => SPAD.left + ((re - sBounds.xMin) / (sBounds.xMax - sBounds.xMin)) * SPLOT_W;
   const sToY = (im: number) => SPAD.top + ((sBounds.yMax - im) / (sBounds.yMax - sBounds.yMin)) * SPLOT_H;
@@ -361,7 +470,7 @@ export const FirstOrderModule: React.FC = () => {
   const TPLOT_W = TW - TPAD.left - TPAD.right;
   const TPLOT_H = TH - TPAD.top - TPAD.bottom;
 
-  const tBounds = useMemo(() => {
+  const autoTBounds = useMemo(() => {
     let yMin = Infinity;
     let yMax = -Infinity;
     for (const pt of simData.points) {
@@ -389,6 +498,16 @@ export const FirstOrderModule: React.FC = () => {
     return { tMin: 0, tMax: Math.max(0.5, tSim), yMin, yMax };
   }, [simData.points, showRef, signal, tSim]);
 
+  const tBounds = useMemo(() => {
+    if (!tZoomView) return autoTBounds;
+    const maxT = Math.max(0.5, tSim);
+    const tMin = Math.max(0, Math.min(maxT - 0.05, tZoomView.tMin));
+    const tMax = Math.max(tMin + 0.05, Math.min(maxT, tZoomView.tMax));
+    const yMin = tZoomView.yMin;
+    const yMax = Math.max(yMin + 1e-4, tZoomView.yMax);
+    return { tMin, tMax, yMin, yMax };
+  }, [tZoomView, autoTBounds, tSim]);
+
   const tToX = (t: number) => TPAD.left + ((t - tBounds.tMin) / (tBounds.tMax - tBounds.tMin)) * TPLOT_W;
   const tToY = (y: number) => {
     const c = Math.max(-1e4, Math.min(1e4, y));
@@ -399,47 +518,244 @@ export const FirstOrderModule: React.FC = () => {
 
   const yPath = useMemo(
     () =>
-      simData.points
+      visiblePoints
         .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${tToX(pt.t).toFixed(2)} ${tToY(pt.y).toFixed(2)}`)
         .join(' '),
-    [simData.points, tBounds]
+    [visiblePoints, tBounds]
   );
 
   const rPath = useMemo(() => {
     if (!showRef || signal === 'impulse') return '';
-    return simData.points
+    return visiblePoints
       .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${tToX(pt.t).toFixed(2)} ${tToY(pt.r).toFixed(2)}`)
       .join(' ');
-  }, [simData.points, showRef, signal, tBounds]);
+  }, [visiblePoints, showRef, signal, tBounds]);
 
-  const handleTimeHover = (e: React.MouseEvent<SVGSVGElement>) => {
-    const svg = e.currentTarget;
+  const clientToSvg = useCallback((svg: SVGSVGElement, clientX: number, clientY: number, fallbackW: number, fallbackH: number) => {
     const ctm = svg.getScreenCTM();
-    let relX: number;
-    let relY: number;
     if (ctm) {
       const pt = svg.createSVGPoint();
-      pt.x = e.clientX;
-      pt.y = e.clientY;
+      pt.x = clientX;
+      pt.y = clientY;
       const svgPt = pt.matrixTransform(ctm.inverse());
-      relX = svgPt.x;
-      relY = svgPt.y;
-    } else {
-      const rect = svg.getBoundingClientRect();
-      relX = ((e.clientX - rect.left) / rect.width) * TW;
-      relY = ((e.clientY - rect.top) / rect.height) * TH;
+      return { x: svgPt.x, y: svgPt.y };
     }
-    if (relY < TPAD.top || relY > TPAD.top + TPLOT_H) {
+    const rect = svg.getBoundingClientRect();
+    return {
+      x: ((clientX - rect.left) / Math.max(1, rect.width)) * fallbackW,
+      y: ((clientY - rect.top) / Math.max(1, rect.height)) * fallbackH,
+    };
+  }, []);
+
+  const handleSPlanePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (e.button !== 0) return;
+    const svg = e.currentTarget;
+    const pt = clientToSvg(svg, e.clientX, e.clientY, SW, SH);
+    sDragRef.current = {
+      pointerId: e.pointerId,
+      startX: pt.x,
+      startY: pt.y,
+      origRe: sPan.re,
+      origIm: sPan.im,
+    };
+    try {
+      svg.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSPlanePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const drag = sDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const pt = clientToSvg(e.currentTarget, e.clientX, e.clientY, SW, SH);
+    const dx = pt.x - drag.startX;
+    const dy = pt.y - drag.startY;
+    const spanX = sBounds.xMax - sBounds.xMin;
+    const spanY = sBounds.yMax - sBounds.yMin;
+    setSPan({
+      re: drag.origRe - (dx / SPLOT_W) * spanX,
+      im: drag.origIm + (dy / SPLOT_H) * spanY,
+    });
+  };
+
+  const handleSPlanePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (sDragRef.current?.pointerId === e.pointerId) {
+      sDragRef.current = null;
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const zoomTimeChart = useCallback(
+    (factor: number, centerT?: number, centerY?: number) => {
+      const maxT = Math.max(0.5, tSim);
+      const tSpan = tBounds.tMax - tBounds.tMin;
+      const ySpan = tBounds.yMax - tBounds.yMin;
+      const ct = centerT ?? 0.5 * (tBounds.tMin + tBounds.tMax);
+      const cy = centerY ?? 0.5 * (tBounds.yMin + tBounds.yMax);
+      const nextTSpan = Math.min(maxT, Math.max(0.05, tSpan * factor));
+      const nextYSpan = Math.max(1e-4, ySpan * factor);
+      const tFrac = tSpan > 1e-9 ? (ct - tBounds.tMin) / tSpan : 0.5;
+      const yFrac = ySpan > 1e-9 ? (cy - tBounds.yMin) / ySpan : 0.5;
+      let nextTMin = ct - tFrac * nextTSpan;
+      let nextTMax = nextTMin + nextTSpan;
+      if (nextTMin < 0) {
+        nextTMin = 0;
+        nextTMax = nextTSpan;
+      }
+      if (nextTMax > maxT) {
+        nextTMax = maxT;
+        nextTMin = Math.max(0, maxT - nextTSpan);
+      }
+      const nextYMin = cy - yFrac * nextYSpan;
+      const nextYMax = nextYMin + nextYSpan;
+      setTZoomView({ tMin: nextTMin, tMax: nextTMax, yMin: nextYMin, yMax: nextYMax });
+    },
+    [tBounds, tSim]
+  );
+
+  const handleTimePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (e.button !== 0) return;
+    const svg = e.currentTarget;
+    const pt = clientToSvg(svg, e.clientX, e.clientY, TW, TH);
+    if (pt.x < TPAD.left || pt.x > TPAD.left + TPLOT_W || pt.y < TPAD.top || pt.y > TPAD.top + TPLOT_H) {
+      return;
+    }
+    tDragRef.current = {
+      pointerId: e.pointerId,
+      mode: timeDragMode,
+      startX: pt.x,
+      startY: pt.y,
+      origView: { ...tBounds },
+    };
+    if (timeDragMode === 'zoom') {
+      setBoxSelect({ x0: pt.x, y0: pt.y, x1: pt.x, y1: pt.y });
+    }
+    setHoverT(null);
+    try {
+      svg.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleTimePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const svg = e.currentTarget;
+    const pt = clientToSvg(svg, e.clientX, e.clientY, TW, TH);
+    const drag = tDragRef.current;
+
+    if (drag && drag.pointerId === e.pointerId) {
+      if (drag.mode === 'zoom') {
+        const cx = Math.max(TPAD.left, Math.min(TPAD.left + TPLOT_W, pt.x));
+        const cy = Math.max(TPAD.top, Math.min(TPAD.top + TPLOT_H, pt.y));
+        setBoxSelect({ x0: drag.startX, y0: drag.startY, x1: cx, y1: cy });
+      } else {
+        const dx = pt.x - drag.startX;
+        const dy = pt.y - drag.startY;
+        const maxT = Math.max(0.5, tSim);
+        const tSpan = drag.origView.tMax - drag.origView.tMin;
+        const ySpan = drag.origView.yMax - drag.origView.yMin;
+        let nextTMin = drag.origView.tMin - (dx / TPLOT_W) * tSpan;
+        let nextTMax = nextTMin + tSpan;
+        if (nextTMin < 0) {
+          nextTMin = 0;
+          nextTMax = tSpan;
+        }
+        if (nextTMax > maxT) {
+          nextTMax = maxT;
+          nextTMin = Math.max(0, maxT - tSpan);
+        }
+        const yShift = (dy / TPLOT_H) * ySpan;
+        setTZoomView({
+          tMin: nextTMin,
+          tMax: nextTMax,
+          yMin: drag.origView.yMin + yShift,
+          yMax: drag.origView.yMax + yShift,
+        });
+      }
+      return;
+    }
+
+    if (pt.y < TPAD.top || pt.y > TPAD.top + TPLOT_H) {
       setHoverT(null);
       return;
     }
-    const tHover = tBounds.tMin + ((relX - TPAD.left) / TPLOT_W) * (tBounds.tMax - tBounds.tMin);
-    if (tHover < 0 || tHover > tBounds.tMax) {
+    const tHover = tBounds.tMin + ((pt.x - TPAD.left) / TPLOT_W) * (tBounds.tMax - tBounds.tMin);
+    if (tHover < tBounds.tMin || tHover > tBounds.tMax || tHover > currentVisibleT) {
       setHoverT(null);
       return;
     }
     setHoverT(tHover);
   };
+
+  const handleTimePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    const drag = tDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    if (drag.mode === 'zoom' && boxSelect) {
+      const dx = Math.abs(boxSelect.x1 - boxSelect.x0);
+      const dy = Math.abs(boxSelect.y1 - boxSelect.y0);
+      if (dx > 8 && dy > 8) {
+        const xA = Math.min(boxSelect.x0, boxSelect.x1);
+        const xB = Math.max(boxSelect.x0, boxSelect.x1);
+        const yA = Math.min(boxSelect.y0, boxSelect.y1);
+        const yB = Math.max(boxSelect.y0, boxSelect.y1);
+        const tA = tBounds.tMin + ((xA - TPAD.left) / TPLOT_W) * (tBounds.tMax - tBounds.tMin);
+        const tB = tBounds.tMin + ((xB - TPAD.left) / TPLOT_W) * (tBounds.tMax - tBounds.tMin);
+        const yTop = tBounds.yMax - ((yA - TPAD.top) / TPLOT_H) * (tBounds.yMax - tBounds.yMin);
+        const yBot = tBounds.yMax - ((yB - TPAD.top) / TPLOT_H) * (tBounds.yMax - tBounds.yMin);
+        setTZoomView({
+          tMin: Math.max(0, tA),
+          tMax: Math.min(Math.max(0.5, tSim), Math.max(tA + 0.05, tB)),
+          yMin: yBot,
+          yMax: Math.max(yBot + 1e-4, yTop),
+        });
+      }
+      setBoxSelect(null);
+    }
+    tDragRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  };
+
+  // Native non-passive wheel zoom listeners on s-plane & time-response SVGs
+  useEffect(() => {
+    const els = [sNormalSvgRef.current, sFsSvgRef.current].filter((el): el is SVGSVGElement => Boolean(el));
+    if (els.length === 0) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      setSZoom((z) => Math.max(0.25, Math.min(8, Number((z * factor).toFixed(3)))));
+    };
+    els.forEach((el) => el.addEventListener('wheel', onWheel, { passive: false }));
+    return () => els.forEach((el) => el.removeEventListener('wheel', onWheel));
+  }, [isFullscreen]);
+
+  useEffect(() => {
+    const els = [tNormalSvgRef.current, tFsSvgRef.current].filter((el): el is SVGSVGElement => Boolean(el));
+    if (els.length === 0) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const svg = e.currentTarget as SVGSVGElement;
+      const pt = clientToSvg(svg, e.clientX, e.clientY, TW, TH);
+      const tAt = tBounds.tMin + ((pt.x - TPAD.left) / TPLOT_W) * (tBounds.tMax - tBounds.tMin);
+      const yAt = tBounds.yMax - ((pt.y - TPAD.top) / TPLOT_H) * (tBounds.yMax - tBounds.yMin);
+      const factor = e.deltaY < 0 ? 0.85 : 1.18;
+      zoomTimeChart(
+        factor,
+        Math.max(tBounds.tMin, Math.min(tBounds.tMax, tAt)),
+        Math.max(tBounds.yMin, Math.min(tBounds.yMax, yAt))
+      );
+    };
+    els.forEach((el) => el.addEventListener('wheel', onWheel, { passive: false }));
+    return () => els.forEach((el) => el.removeEventListener('wheel', onWheel));
+  }, [isFullscreen, clientToSvg, tBounds, zoomTimeChart]);
 
   const hovered = useMemo<DataPoint | null>(() => {
     if (hoverT === null) return null;
@@ -483,6 +799,38 @@ export const FirstOrderModule: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap lg:flex-nowrap items-center gap-1.5 shrink-0">
+            <span className={`text-xs font-medium whitespace-nowrap mr-1 ${statusMeta[simState].colorClass}`}>
+              {statusMeta[simState].label}
+            </span>
+            {simState === 'running' ? (
+              <button
+                type="button"
+                onClick={handlePause}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded bg-amber-500 hover:bg-amber-600 dark:bg-amber-400 dark:hover:bg-amber-300 text-slate-950 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Pause className="w-3.5 h-3.5" />
+                <span>Pause</span>
+              </button>
+            ) : simState === 'paused' ? (
+              <button
+                type="button"
+                onClick={handleResume}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded bg-sky-600 hover:bg-sky-700 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>Resume</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handlePlay}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded bg-sky-600 hover:bg-sky-700 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>Play</span>
+              </button>
+            )}
+            <span className="hidden sm:inline-block w-px h-5 bg-slate-200 dark:bg-slate-700 mx-0.5" aria-hidden="true" />
             <span className="text-xs text-slate-500 dark:text-slate-400 mr-0.5 whitespace-nowrap">
               Test Cases:
             </span>
@@ -493,6 +841,7 @@ export const FirstOrderModule: React.FC = () => {
                 onClick={() => {
                   setK(p.K);
                   setTau(p.tau);
+                  reactivatePlayback();
                 }}
                 className="px-2 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0"
               >
@@ -534,9 +883,40 @@ export const FirstOrderModule: React.FC = () => {
                   {isStable ? 'LHP Stable · ' : 'RHP Unstable · '}
                   <Tex math={`s_1 = ${isStable ? fmtFixed(poleRe, 3) : `+${fmtFixed(poleRe, 3)}`}`} />
                 </span>
+                <span className={`text-xs font-medium ${statusMeta[simState].colorClass}`}>
+                  {statusMeta[simState].label}
+                </span>
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
+                {simState === 'running' ? (
+                  <button
+                    type="button"
+                    onClick={handlePause}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded bg-amber-500 hover:bg-amber-600 dark:bg-amber-400 dark:hover:bg-amber-300 text-slate-950 transition-colors whitespace-nowrap"
+                  >
+                    <Pause className="w-3.5 h-3.5" />
+                    <span>Pause</span>
+                  </button>
+                ) : simState === 'paused' ? (
+                  <button
+                    type="button"
+                    onClick={handleResume}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded bg-sky-600 hover:bg-sky-700 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 transition-colors whitespace-nowrap"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    <span>Resume</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handlePlay}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded bg-sky-600 hover:bg-sky-700 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 transition-colors whitespace-nowrap"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    <span>Play</span>
+                  </button>
+                )}
                 {PRESETS.map((p) => (
                   <button
                     key={p.id}
@@ -544,6 +924,7 @@ export const FirstOrderModule: React.FC = () => {
                     onClick={() => {
                       setK(p.K);
                       setTau(p.tau);
+                      reactivatePlayback();
                     }}
                     className="px-2 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
                   >
@@ -560,6 +941,12 @@ export const FirstOrderModule: React.FC = () => {
                     setShowRef(true);
                     setShowStepSpecs(true);
                     setSettlingBand('2%');
+                    setSimState('ready');
+                    setPlaybackCount(Infinity);
+                    setCursorTime(2.0);
+                    setTZoomView(null);
+                    setSZoom(1);
+                    setSPan({ re: 0, im: 0 });
                   }}
                   className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                 >
@@ -591,7 +978,10 @@ export const FirstOrderModule: React.FC = () => {
                   value={K}
                   onChange={(e) => {
                     const v = parseFloat(e.target.value);
-                    if (!Number.isNaN(v)) setK(v);
+                    if (!Number.isNaN(v)) {
+                      setK(v);
+                      reactivatePlayback();
+                    }
                   }}
                   className="w-16 px-1.5 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600"
                 />
@@ -601,7 +991,10 @@ export const FirstOrderModule: React.FC = () => {
                   max={10}
                   step={0.1}
                   value={Math.max(-5, Math.min(10, K))}
-                  onChange={(e) => setK(parseFloat(e.target.value))}
+                  onChange={(e) => {
+                    setK(parseFloat(e.target.value));
+                    reactivatePlayback();
+                  }}
                   aria-label="Fullscreen DC Gain K slider"
                   className="w-24 sm:w-28 lab-slider bg-slate-200 dark:bg-slate-700 cursor-pointer"
                 />
@@ -619,7 +1012,10 @@ export const FirstOrderModule: React.FC = () => {
                   value={tau}
                   onChange={(e) => {
                     const v = parseFloat(e.target.value);
-                    if (!Number.isNaN(v)) setTau(v);
+                    if (!Number.isNaN(v)) {
+                      setTau(v);
+                      reactivatePlayback();
+                    }
                   }}
                   className="w-16 px-1.5 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600"
                 />
@@ -629,7 +1025,10 @@ export const FirstOrderModule: React.FC = () => {
                   max={10}
                   step={0.05}
                   value={Math.max(-5, Math.min(10, tau))}
-                  onChange={(e) => setTau(parseFloat(e.target.value))}
+                  onChange={(e) => {
+                    setTau(parseFloat(e.target.value));
+                    reactivatePlayback();
+                  }}
                   aria-label="Fullscreen time constant tau slider"
                   className="w-24 sm:w-28 lab-slider bg-slate-200 dark:bg-slate-700 cursor-pointer"
                 />
@@ -649,6 +1048,7 @@ export const FirstOrderModule: React.FC = () => {
                     const p = parseFloat(e.target.value);
                     if (!Number.isNaN(p) && Math.abs(p) >= 0.02) {
                       setTau(Number((-1 / p).toFixed(4)));
+                      reactivatePlayback();
                     }
                   }}
                   className="w-16 px-1.5 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600"
@@ -663,7 +1063,10 @@ export const FirstOrderModule: React.FC = () => {
                     <button
                       key={sig.id}
                       type="button"
-                      onClick={() => setSignal(sig.id)}
+                      onClick={() => {
+                        setSignal(sig.id);
+                        reactivatePlayback();
+                      }}
                       className={`px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                         active
                           ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
@@ -690,7 +1093,10 @@ export const FirstOrderModule: React.FC = () => {
                   value={tSim}
                   onChange={(e) => {
                     const v = parseFloat(e.target.value);
-                    if (!Number.isNaN(v)) setTSim(Math.max(0.5, Math.min(60, v)));
+                    if (!Number.isNaN(v)) {
+                      setTSim(Math.max(0.5, Math.min(60, v)));
+                      reactivatePlayback();
+                    }
                   }}
                   className="w-16 px-1.5 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600"
                 />
@@ -700,7 +1106,10 @@ export const FirstOrderModule: React.FC = () => {
                   max={40}
                   step={0.5}
                   value={Math.max(1, Math.min(40, tSim))}
-                  onChange={(e) => setTSim(parseFloat(e.target.value))}
+                  onChange={(e) => {
+                    setTSim(parseFloat(e.target.value));
+                    reactivatePlayback();
+                  }}
                   aria-label="Fullscreen time window slider"
                   className="w-20 lab-slider bg-slate-200 dark:bg-slate-700 cursor-pointer"
                 />
@@ -784,7 +1193,10 @@ export const FirstOrderModule: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setSZoom(1)}
+                    onClick={() => {
+                      setSZoom(1);
+                      setSPan({ re: 0, im: 0 });
+                    }}
                     aria-label="Reset s-plane zoom"
                     className="p-1.5 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors"
                   >
@@ -795,9 +1207,14 @@ export const FirstOrderModule: React.FC = () => {
 
               <div className="relative flex-1 min-h-0 p-2 bg-slate-50/50 dark:bg-[#0B0E17]/60 flex items-center justify-center">
                 <svg
+                  ref={sFsSvgRef}
                   viewBox={`0 0 ${SW} ${SH}`}
                   preserveAspectRatio="xMidYMid meet"
-                  className="w-full h-full block select-none"
+                  className="w-full h-full block select-none cursor-grab active:cursor-grabbing touch-none"
+                  onPointerDown={handleSPlanePointerDown}
+                  onPointerMove={handleSPlanePointerMove}
+                  onPointerUp={handleSPlanePointerUp}
+                  onPointerCancel={handleSPlanePointerUp}
                   role="img"
                   aria-label="1st-order s-plane plot fullscreen"
                 >
@@ -888,38 +1305,99 @@ export const FirstOrderModule: React.FC = () => {
 
             {/* Right: Time-Domain Response */}
             <section className="lg:col-span-7 min-h-[360px] lg:min-h-0 h-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg flex flex-col overflow-hidden">
-              <div className="px-4 py-2 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 shrink-0">
-                <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Time-Domain Response <Tex math="y(t)" />
-                </h2>
-                <div className="flex items-center gap-3 text-xs text-slate-600 dark:text-slate-300 shrink-0 flex-wrap justify-end">
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className="w-4 h-0.5 bg-sky-600 dark:bg-sky-400 inline-block" />
-                    <Tex math="y(t)" />
-                  </span>
-                  {showRef && (
+              <div className="px-4 py-2 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-3">
+                  <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Time-Domain Response <Tex math="y(t)" />
+                  </h2>
+                  <div className="hidden sm:flex items-center gap-2.5 text-xs text-slate-600 dark:text-slate-300">
                     <span className="inline-flex items-center gap-1.5">
-                      <span className="w-4 h-0 border-t-2 border-dashed border-amber-600 dark:border-amber-400 inline-block" />
-                      <Tex math="r(t)" />
+                      <span className="w-4 h-0.5 bg-sky-600 dark:bg-sky-400 inline-block" />
+                      <Tex math="y(t)" />
                     </span>
-                  )}
-                  {showStepSpecs && signal === 'step' && hasStepMetrics && (
-                    <span className="hidden sm:inline-flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                      <span className="text-violet-600 dark:text-violet-400">● <Tex math="t_d" /></span>
-                      <span className="text-teal-600 dark:text-teal-400">● <Tex math="t_r" /></span>
-                      <span className="text-emerald-600 dark:text-emerald-400">● <Tex math="t_s" /></span>
-                    </span>
-                  )}
+                    {showRef && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-4 h-0 border-t-2 border-dashed border-amber-600 dark:border-amber-400 inline-block" />
+                        <Tex math="r(t)" />
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+                  <div className="flex items-center gap-0.5 p-0.5 rounded bg-slate-100 dark:bg-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setTimeDragMode('pan')}
+                      aria-label="Pan graph mode"
+                      title="Drag to Pan"
+                      className={`p-1 rounded transition-colors ${
+                        timeDragMode === 'pan'
+                          ? 'bg-white dark:bg-slate-900 text-sky-600 dark:text-sky-400 shadow-xs'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      <Hand className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTimeDragMode('zoom')}
+                      aria-label="Box zoom mode"
+                      title="Box Zoom"
+                      className={`p-1 rounded transition-colors ${
+                        timeDragMode === 'zoom'
+                          ? 'bg-white dark:bg-slate-900 text-sky-600 dark:text-sky-400 shadow-xs'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      <Search className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => zoomTimeChart(0.75)}
+                    aria-label="Zoom in time graph"
+                    title="Zoom In"
+                    className="p-1.5 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    <ZoomIn className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => zoomTimeChart(1.33)}
+                    aria-label="Zoom out time graph"
+                    title="Zoom Out"
+                    className="p-1.5 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    <ZoomOut className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTZoomView(null)}
+                    aria-label="Reset time graph zoom"
+                    title="Reset Zoom"
+                    className="p-1.5 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
 
               <div className="relative flex-1 min-h-0 p-2 bg-slate-50/50 dark:bg-[#0B0E17]/60 flex items-center justify-center">
                 <svg
+                  ref={tFsSvgRef}
                   viewBox={`0 0 ${TW} ${TH}`}
                   preserveAspectRatio="xMidYMid meet"
-                  className="w-full h-full block select-none cursor-crosshair"
-                  onMouseMove={handleTimeHover}
-                  onMouseLeave={() => setHoverT(null)}
+                  className={`w-full h-full block select-none touch-none ${
+                    timeDragMode === 'pan' ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair'
+                  }`}
+                  onPointerDown={handleTimePointerDown}
+                  onPointerMove={handleTimePointerMove}
+                  onPointerUp={handleTimePointerUp}
+                  onPointerCancel={handleTimePointerUp}
+                  onPointerLeave={() => {
+                    if (!tDragRef.current) setHoverT(null);
+                  }}
                   role="img"
                   aria-label="1st-order time response chart fullscreen"
                 >
@@ -964,7 +1442,7 @@ export const FirstOrderModule: React.FC = () => {
                     {/* Step Transient Parameter Overlays (td, tr, ts, Mp=0) */}
                     {showStepSpecs && signal === 'step' && hasStepMetrics && (
                       <g>
-                        {t10 !== null && t90 !== null && riseTime !== null && t90 <= tBounds.tMax && (() => {
+                        {t10 !== null && t90 !== null && riseTime !== null && t90 <= Math.min(tBounds.tMax, currentVisibleT) && (() => {
                           const x10 = tToX(t10);
                           const x90 = tToX(t90);
                           const y10 = tToY(0.1 * K);
@@ -989,7 +1467,7 @@ export const FirstOrderModule: React.FC = () => {
                           );
                         })()}
 
-                        {delayTime !== null && delayTime <= tBounds.tMax && (() => {
+                        {delayTime !== null && delayTime <= Math.min(tBounds.tMax, currentVisibleT) && (() => {
                           const xTd = tToX(delayTime);
                           const yTd = tToY(0.5 * K);
                           const yBase = Math.max(TPAD.top, Math.min(TPAD.top + TPLOT_H, tToY(0)));
@@ -1009,7 +1487,7 @@ export const FirstOrderModule: React.FC = () => {
                           );
                         })()}
 
-                        {settlingTime !== null && settlingY !== null && settlingTime <= tBounds.tMax && (() => {
+                        {settlingTime !== null && settlingY !== null && settlingTime <= Math.min(tBounds.tMax, currentVisibleT) && (() => {
                           const xTs = tToX(settlingTime);
                           const yTs = tToY(settlingY);
                           const yBase = Math.max(TPAD.top, Math.min(TPAD.top + TPLOT_H, tToY(0)));
@@ -1043,6 +1521,16 @@ export const FirstOrderModule: React.FC = () => {
                       </g>
                     )}
 
+                    {cursorSample && cursorSample.t >= tBounds.tMin && cursorSample.t <= tBounds.tMax && (
+                      <g>
+                        <line x1={tToX(cursorSample.t)} y1={TPAD.top} x2={tToX(cursorSample.t)} y2={TPAD.top + TPLOT_H} className="stroke-violet-500/75 dark:stroke-violet-400/75" strokeWidth={1.35} strokeDasharray="3 3" />
+                        {showRef && signal !== 'impulse' && (
+                          <circle cx={tToX(cursorSample.t)} cy={tToY(cursorSample.r)} r={3.5} className="fill-amber-600 dark:fill-amber-400 stroke-white dark:stroke-slate-950" strokeWidth={1} />
+                        )}
+                        <circle cx={tToX(cursorSample.t)} cy={tToY(cursorSample.y)} r={4} className="fill-sky-600 dark:fill-sky-400 stroke-white dark:stroke-slate-950" strokeWidth={1.5} />
+                      </g>
+                    )}
+
                     {hovered && (
                       <g>
                         <line x1={tToX(hovered.t)} y1={TPAD.top} x2={tToX(hovered.t)} y2={TPAD.top + TPLOT_H} className="stroke-slate-500/70" strokeWidth={1} strokeDasharray="2 2" />
@@ -1051,6 +1539,18 @@ export const FirstOrderModule: React.FC = () => {
                         )}
                         <circle cx={tToX(hovered.t)} cy={tToY(hovered.y)} r={4} className="fill-sky-600 dark:fill-sky-400 stroke-white dark:stroke-slate-950" strokeWidth={1.5} />
                       </g>
+                    )}
+
+                    {boxSelect && (
+                      <rect
+                        x={Math.min(boxSelect.x0, boxSelect.x1)}
+                        y={Math.min(boxSelect.y0, boxSelect.y1)}
+                        width={Math.abs(boxSelect.x1 - boxSelect.x0)}
+                        height={Math.abs(boxSelect.y1 - boxSelect.y0)}
+                        className="fill-sky-500/15 stroke-sky-600 dark:stroke-sky-400"
+                        strokeWidth={1.25}
+                        strokeDasharray="4 2"
+                      />
                     )}
                   </g>
                   <rect x={TPAD.left} y={TPAD.top} width={TPLOT_W} height={TPLOT_H} fill="none" className="stroke-slate-300 dark:stroke-slate-700" strokeWidth={1} />
@@ -1093,6 +1593,7 @@ export const FirstOrderModule: React.FC = () => {
                   )}
                 </div>
               </div>
+
 
               <div className="px-4 py-2 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600 dark:text-slate-300 shrink-0">
                 <span>
@@ -1137,6 +1638,12 @@ export const FirstOrderModule: React.FC = () => {
                 setShowRef(true);
                 setShowStepSpecs(true);
                 setSettlingBand('2%');
+                setSimState('ready');
+                setPlaybackCount(Infinity);
+                setCursorTime(2.0);
+                setTZoomView(null);
+                setSZoom(1);
+                setSPan({ re: 0, im: 0 });
               }}
               title="Reset parameters"
               className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 transition-colors"
@@ -1160,7 +1667,10 @@ export const FirstOrderModule: React.FC = () => {
                     value={K}
                     onChange={(e) => {
                       const v = parseFloat(e.target.value);
-                      if (!Number.isNaN(v)) setK(v);
+                      if (!Number.isNaN(v)) {
+                        setK(v);
+                        reactivatePlayback();
+                      }
                     }}
                     className="w-24 px-2 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600 dark:focus:border-sky-400"
                   />
@@ -1171,7 +1681,10 @@ export const FirstOrderModule: React.FC = () => {
                   max={10}
                   step={0.1}
                   value={Math.max(-5, Math.min(10, K))}
-                  onChange={(e) => setK(parseFloat(e.target.value))}
+                  onChange={(e) => {
+                    setK(parseFloat(e.target.value));
+                    reactivatePlayback();
+                  }}
                   aria-label="DC Gain K slider"
                   className="w-full lab-slider bg-slate-200 dark:bg-slate-700 cursor-pointer"
                 />
@@ -1190,7 +1703,10 @@ export const FirstOrderModule: React.FC = () => {
                     value={tau}
                     onChange={(e) => {
                       const v = parseFloat(e.target.value);
-                      if (!Number.isNaN(v)) setTau(v);
+                      if (!Number.isNaN(v)) {
+                        setTau(v);
+                        reactivatePlayback();
+                      }
                     }}
                     className="w-24 px-2 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600 dark:focus:border-sky-400"
                   />
@@ -1201,7 +1717,10 @@ export const FirstOrderModule: React.FC = () => {
                   max={10}
                   step={0.05}
                   value={Math.max(-5, Math.min(10, tau))}
-                  onChange={(e) => setTau(parseFloat(e.target.value))}
+                  onChange={(e) => {
+                    setTau(parseFloat(e.target.value));
+                    reactivatePlayback();
+                  }}
                   aria-label="Time constant tau slider"
                   className="w-full lab-slider bg-slate-200 dark:bg-slate-700 cursor-pointer"
                 />
@@ -1222,6 +1741,7 @@ export const FirstOrderModule: React.FC = () => {
                       const p = parseFloat(e.target.value);
                       if (!Number.isNaN(p) && Math.abs(p) >= 0.02) {
                         setTau(Number((-1 / p).toFixed(4)));
+                        reactivatePlayback();
                       }
                     }}
                     className="w-24 px-2 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600 dark:focus:border-sky-400"
@@ -1247,7 +1767,10 @@ export const FirstOrderModule: React.FC = () => {
                       <button
                         key={sig.id}
                         type="button"
-                        onClick={() => setSignal(sig.id)}
+                        onClick={() => {
+                          setSignal(sig.id);
+                          reactivatePlayback();
+                        }}
                         className={`px-2.5 py-2 text-left rounded border transition-colors ${
                           active
                             ? 'border-sky-600 dark:border-sky-400 bg-sky-50/70 dark:bg-sky-500/10 text-sky-900 dark:text-sky-200'
@@ -1278,7 +1801,10 @@ export const FirstOrderModule: React.FC = () => {
                     value={tSim}
                     onChange={(e) => {
                       const v = parseFloat(e.target.value);
-                      if (!Number.isNaN(v)) setTSim(Math.max(0.5, Math.min(60, v)));
+                      if (!Number.isNaN(v)) {
+                        setTSim(Math.max(0.5, Math.min(60, v)));
+                        reactivatePlayback();
+                      }
                     }}
                     className="w-24 px-2 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600 dark:focus:border-sky-400"
                   />
@@ -1289,7 +1815,10 @@ export const FirstOrderModule: React.FC = () => {
                   max={40}
                   step={0.5}
                   value={Math.max(1, Math.min(40, tSim))}
-                  onChange={(e) => setTSim(parseFloat(e.target.value))}
+                  onChange={(e) => {
+                    setTSim(parseFloat(e.target.value));
+                    reactivatePlayback();
+                  }}
                   aria-label="Time window slider"
                   className="w-full lab-slider bg-slate-200 dark:bg-slate-700 cursor-pointer"
                 />
@@ -1374,7 +1903,10 @@ export const FirstOrderModule: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setSZoom(1)}
+                    onClick={() => {
+                      setSZoom(1);
+                      setSPan({ re: 0, im: 0 });
+                    }}
                     aria-label="Reset s-plane zoom"
                     className="p-1.5 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors"
                   >
@@ -1385,8 +1917,13 @@ export const FirstOrderModule: React.FC = () => {
 
               <div className="relative flex-1 p-2 bg-slate-50/50 dark:bg-[#0B0E17]/60 flex items-center justify-center">
                 <svg
+                  ref={sNormalSvgRef}
                   viewBox={`0 0 ${SW} ${SH}`}
-                  className="w-full h-auto block select-none"
+                  className="w-full h-auto block select-none cursor-grab active:cursor-grabbing touch-none"
+                  onPointerDown={handleSPlanePointerDown}
+                  onPointerMove={handleSPlanePointerMove}
+                  onPointerUp={handleSPlanePointerUp}
+                  onPointerCancel={handleSPlanePointerUp}
                   role="img"
                   aria-label="1st-order s-plane plot"
                 >
@@ -1505,37 +2042,98 @@ export const FirstOrderModule: React.FC = () => {
 
                 {/* Window 3: Time-Domain Response */}
                 <section className="xl:col-span-7 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg flex flex-col overflow-hidden">
-                  <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
-                    <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Time-Domain Response <Tex math="y(t)" />
-                    </h2>
-                    <div className="flex items-center gap-3 text-xs text-slate-600 dark:text-slate-300 shrink-0 flex-wrap justify-end">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="w-4 h-0.5 bg-sky-600 dark:bg-sky-400 inline-block" />
-                        <Tex math="y(t)" />
-                      </span>
-                      {showRef && (
+                  <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-3">
+                      <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        Time-Domain Response <Tex math="y(t)" />
+                      </h2>
+                      <div className="hidden sm:flex items-center gap-2.5 text-xs text-slate-600 dark:text-slate-300">
                         <span className="inline-flex items-center gap-1.5">
-                          <span className="w-4 h-0 border-t-2 border-dashed border-amber-600 dark:border-amber-400 inline-block" />
-                          <Tex math="r(t)" />
+                          <span className="w-4 h-0.5 bg-sky-600 dark:bg-sky-400 inline-block" />
+                          <Tex math="y(t)" />
                         </span>
-                      )}
-                      {showStepSpecs && signal === 'step' && hasStepMetrics && (
-                        <span className="hidden sm:inline-flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                          <span className="text-violet-600 dark:text-violet-400">● <Tex math="t_d" /></span>
-                          <span className="text-teal-600 dark:text-teal-400">● <Tex math="t_r" /></span>
-                          <span className="text-emerald-600 dark:text-emerald-400">● <Tex math="t_s" /></span>
-                        </span>
-                      )}
+                        {showRef && (
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="w-4 h-0 border-t-2 border-dashed border-amber-600 dark:border-amber-400 inline-block" />
+                            <Tex math="r(t)" />
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+                      <div className="flex items-center gap-0.5 p-0.5 rounded bg-slate-100 dark:bg-slate-800">
+                        <button
+                          type="button"
+                          onClick={() => setTimeDragMode('pan')}
+                          aria-label="Pan graph mode"
+                          title="Drag to Pan"
+                          className={`p-1 rounded transition-colors ${
+                            timeDragMode === 'pan'
+                              ? 'bg-white dark:bg-slate-900 text-sky-600 dark:text-sky-400 shadow-xs'
+                              : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          <Hand className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTimeDragMode('zoom')}
+                          aria-label="Box zoom mode"
+                          title="Box Zoom"
+                          className={`p-1 rounded transition-colors ${
+                            timeDragMode === 'zoom'
+                              ? 'bg-white dark:bg-slate-900 text-sky-600 dark:text-sky-400 shadow-xs'
+                              : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          <Search className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => zoomTimeChart(0.75)}
+                        aria-label="Zoom in time graph"
+                        title="Zoom In"
+                        className="p-1.5 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors"
+                      >
+                        <ZoomIn className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => zoomTimeChart(1.33)}
+                        aria-label="Zoom out time graph"
+                        title="Zoom Out"
+                        className="p-1.5 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors"
+                      >
+                        <ZoomOut className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTZoomView(null)}
+                        aria-label="Reset time graph zoom"
+                        title="Reset Zoom"
+                        className="p-1.5 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
 
                   <div className="relative flex-1 p-2 bg-slate-50/50 dark:bg-[#0B0E17]/60 flex items-center justify-center">
                     <svg
+                      ref={tNormalSvgRef}
                       viewBox={`0 0 ${TW} ${TH}`}
-                      className="w-full h-auto block select-none cursor-crosshair"
-                      onMouseMove={handleTimeHover}
-                      onMouseLeave={() => setHoverT(null)}
+                      className={`w-full h-auto block select-none touch-none ${
+                        timeDragMode === 'pan' ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair'
+                      }`}
+                      onPointerDown={handleTimePointerDown}
+                      onPointerMove={handleTimePointerMove}
+                      onPointerUp={handleTimePointerUp}
+                      onPointerCancel={handleTimePointerUp}
+                      onPointerLeave={() => {
+                        if (!tDragRef.current) setHoverT(null);
+                      }}
                       role="img"
                       aria-label="1st-order time response chart"
                     >
@@ -1580,7 +2178,7 @@ export const FirstOrderModule: React.FC = () => {
                           {/* Step Transient Parameter Overlays (td, tr, ts, Mp=0) */}
                           {showStepSpecs && signal === 'step' && hasStepMetrics && (
                             <g>
-                              {t10 !== null && t90 !== null && riseTime !== null && t90 <= tBounds.tMax && (() => {
+                              {t10 !== null && t90 !== null && riseTime !== null && t90 <= Math.min(tBounds.tMax, currentVisibleT) && (() => {
                                 const x10 = tToX(t10);
                                 const x90 = tToX(t90);
                                 const y10 = tToY(0.1 * K);
@@ -1605,7 +2203,7 @@ export const FirstOrderModule: React.FC = () => {
                                 );
                               })()}
 
-                              {delayTime !== null && delayTime <= tBounds.tMax && (() => {
+                              {delayTime !== null && delayTime <= Math.min(tBounds.tMax, currentVisibleT) && (() => {
                                 const xTd = tToX(delayTime);
                                 const yTd = tToY(0.5 * K);
                                 const yBase = Math.max(TPAD.top, Math.min(TPAD.top + TPLOT_H, tToY(0)));
@@ -1625,7 +2223,7 @@ export const FirstOrderModule: React.FC = () => {
                                 );
                               })()}
 
-                              {settlingTime !== null && settlingY !== null && settlingTime <= tBounds.tMax && (() => {
+                              {settlingTime !== null && settlingY !== null && settlingTime <= Math.min(tBounds.tMax, currentVisibleT) && (() => {
                                 const xTs = tToX(settlingTime);
                                 const yTs = tToY(settlingY);
                                 const yBase = Math.max(TPAD.top, Math.min(TPAD.top + TPLOT_H, tToY(0)));
@@ -1659,6 +2257,16 @@ export const FirstOrderModule: React.FC = () => {
                             </g>
                           )}
 
+                          {cursorSample && (simState === 'running' || simState === 'paused') && cursorSample.t >= tBounds.tMin && cursorSample.t <= tBounds.tMax && (
+                            <g>
+                              <line x1={tToX(cursorSample.t)} y1={TPAD.top} x2={tToX(cursorSample.t)} y2={TPAD.top + TPLOT_H} className="stroke-violet-500/75 dark:stroke-violet-400/75" strokeWidth={1.35} strokeDasharray="3 3" />
+                              {showRef && signal !== 'impulse' && (
+                                <circle cx={tToX(cursorSample.t)} cy={tToY(cursorSample.r)} r={3.5} className="fill-amber-600 dark:fill-amber-400 stroke-white dark:stroke-slate-950" strokeWidth={1} />
+                              )}
+                              <circle cx={tToX(cursorSample.t)} cy={tToY(cursorSample.y)} r={4} className="fill-sky-600 dark:fill-sky-400 stroke-white dark:stroke-slate-950" strokeWidth={1.5} />
+                            </g>
+                          )}
+
                           {hovered && (
                             <g>
                               <line x1={tToX(hovered.t)} y1={TPAD.top} x2={tToX(hovered.t)} y2={TPAD.top + TPLOT_H} className="stroke-slate-500/70" strokeWidth={1} strokeDasharray="2 2" />
@@ -1667,6 +2275,18 @@ export const FirstOrderModule: React.FC = () => {
                               )}
                               <circle cx={tToX(hovered.t)} cy={tToY(hovered.y)} r={4} className="fill-sky-600 dark:fill-sky-400 stroke-white dark:stroke-slate-950" strokeWidth={1.5} />
                             </g>
+                          )}
+
+                          {boxSelect && (
+                            <rect
+                              x={Math.min(boxSelect.x0, boxSelect.x1)}
+                              y={Math.min(boxSelect.y0, boxSelect.y1)}
+                              width={Math.abs(boxSelect.x1 - boxSelect.x0)}
+                              height={Math.abs(boxSelect.y1 - boxSelect.y0)}
+                              className="fill-sky-500/15 stroke-sky-600 dark:stroke-sky-400"
+                              strokeWidth={1.25}
+                              strokeDasharray="4 2"
+                            />
                           )}
                         </g>
                         <rect x={TPAD.left} y={TPAD.top} width={TPLOT_W} height={TPLOT_H} fill="none" className="stroke-slate-300 dark:stroke-slate-700" strokeWidth={1} />
@@ -1709,6 +2329,7 @@ export const FirstOrderModule: React.FC = () => {
                         )}
                       </div>
                     </div>
+
 
                     <div className="px-4 py-2.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
                       <span>
