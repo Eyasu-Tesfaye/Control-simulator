@@ -1,16 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  BookOpen,
-  Maximize2,
-  Minimize2,
-  PanelLeftClose,
-  PanelLeftOpen,
-  PanelRightClose,
-  PanelRightOpen,
-  Pause,
-  Play,
-  RotateCcw,
-} from 'lucide-react';
+import { BookOpen, Maximize2, Minimize2, Pause, Play, RotateCcw } from 'lucide-react';
 import {
   computeModalContributions,
   computeTransientMetrics,
@@ -19,7 +8,9 @@ import {
   simulateThirdOrder,
   solveCubicRoots,
   solveModeAPoles,
+  THIRD_ORDER_PRESETS,
   type InputSignalConfig,
+  type InputSignalType,
   type ModeAParams,
   type ModeBParams,
   type ModelMode,
@@ -27,39 +18,68 @@ import {
   type ThirdOrderPreset,
 } from './math/thirdOrderEngine';
 import { analyzeSystemInsights } from './math/thirdOrderInsights';
-import { LeftConfigPanel, type SimRunState } from './components/LeftConfigPanel';
-import { PlotlyResponseChart } from './components/PlotlyResponseChart';
-import { PerformanceMetricsGrid } from './components/PerformanceMetricsGrid';
-import { RightInsightsPanel } from './components/RightInsightsPanel';
+import { computeStepOverlayDetails } from './math/thirdOrderStepDetails';
+import { LeftConfigPanel } from './components/LeftConfigPanel';
+import { SPlanePoleMap } from './components/SPlanePoleMap';
+import { TimeResponseChart, type SimRunState } from './components/TimeResponseChart';
+import { AnalyticalSection } from './components/AnalyticalSection';
 import { DocsModal } from './components/DocsModal';
+import { fmt, formatModeAFactoredTex, formatPolynomialTex, Tex } from './components/Tex';
 
 const DEFAULT_MODE_A: ModeAParams = { K: 2.0, wn: 2.5, zeta: 0.35, p3: 2.0 };
 const DEFAULT_MODE_B: ModeBParams = { K: 1.0, a2: 2.0, a1: 2.0, a0: 1.0 };
 const DEFAULT_SIGNAL: InputSignalConfig = { type: 'step', amplitude: 1.0 };
 
-function useDocumentDarkMode(): boolean {
-  const [isDark, setIsDark] = useState<boolean>(() => {
-    if (typeof document === 'undefined') return false;
-    return document.documentElement.classList.contains('dark');
-  });
+const SIGNALS: {
+  id: InputSignalType;
+  label: string;
+  exprTex: string;
+  laplaceTex: string;
+}[] = [
+  { id: 'impulse', label: 'Impulse', exprTex: '\\delta(t)', laplaceTex: 'R(s) = 1' },
+  { id: 'step', label: 'Step', exprTex: 'u(t)', laplaceTex: 'R(s) = \\frac{1}{s}' },
+  { id: 'ramp', label: 'Ramp', exprTex: 't\\,u(t)', laplaceTex: 'R(s) = \\frac{1}{s^2}' },
+  {
+    id: 'parabolic',
+    label: 'Parabolic',
+    exprTex: '\\tfrac{1}{2}t^2\\,u(t)',
+    laplaceTex: 'R(s) = \\frac{1}{s^3}',
+  },
+];
 
-  useEffect(() => {
-    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
-    const root = document.documentElement;
-    const sync = () => setIsDark(root.classList.contains('dark'));
-    sync();
-    const observer = new MutationObserver(sync);
-    observer.observe(root, { attributes: true, attributeFilter: ['class'] });
-    return () => observer.disconnect();
-  }, []);
+function getScaledSignalTex(signal: InputSignalConfig): {
+  exprTex: string;
+  laplaceTex: string;
+} {
+  const amp = signal.amplitude;
+  const ampPrefix = Math.abs(amp - 1) < 1e-6 ? '' : `${fmt(amp, 2)}\\,`;
+  const ampNum = Math.abs(amp - 1) < 1e-6 ? '1' : fmt(amp, 2);
 
-  return isDark;
+  switch (signal.type) {
+    case 'impulse':
+      return {
+        exprTex: `${ampPrefix}\\delta(t)`,
+        laplaceTex: `R(s) = ${ampNum}`,
+      };
+    case 'step':
+      return {
+        exprTex: `${ampPrefix}u(t)`,
+        laplaceTex: `R(s) = \\frac{${ampNum}}{s}`,
+      };
+    case 'ramp':
+      return {
+        exprTex: `${ampPrefix}t\\,u(t)`,
+        laplaceTex: `R(s) = \\frac{${ampNum}}{s^2}`,
+      };
+    case 'parabolic':
+      return {
+        exprTex: `${ampPrefix}\\tfrac{1}{2}t^2\\,u(t)`,
+        laplaceTex: `R(s) = \\frac{${ampNum}}{s^3}`,
+      };
+  }
 }
 
 export const ThirdOrderModule: React.FC = () => {
-  const isDark = useDocumentDarkMode();
-
-  // Separate parameter state for Mode A and Mode B (never silently overwritten on switch)
   const [mode, setMode] = useState<ModelMode>('modeA');
   const [modeAParams, setModeAParams] = useState<ModeAParams>(DEFAULT_MODE_A);
   const [modeBParams, setModeBParams] = useState<ModeBParams>(DEFAULT_MODE_B);
@@ -68,13 +88,12 @@ export const ThirdOrderModule: React.FC = () => {
   const [tSim, setTSim] = useState<number>(10);
   const [dt, setDt] = useState<number>(0.02);
   const [settlingBand, setSettlingBand] = useState<SettlingBand>('2%');
+  const [showRef, setShowRef] = useState<boolean>(true);
+  const [showStepSpecs, setShowStepSpecs] = useState<boolean>(true);
 
   const [simState, setSimState] = useState<SimRunState>('ready');
   const [playbackCount, setPlaybackCount] = useState<number>(Infinity);
-  const [cursorTime, setCursorTime] = useState<number>(2.0);
 
-  const [leftCollapsed, setLeftCollapsed] = useState<boolean>(false);
-  const [rightCollapsed, setRightCollapsed] = useState<boolean>(false);
   const [isDocsOpen, setIsDocsOpen] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
@@ -92,9 +111,12 @@ export const ThirdOrderModule: React.FC = () => {
     };
   }, [isFullscreen, isDocsOpen]);
 
-  // Unified mathematical plant & poles
+  // Unified mathematical plant, poles, modal contributions, insights, simulation, metrics
   const plant = useMemo(
-    () => (mode === 'modeA' ? modeAToPolynomial(modeAParams) : modeBToPolynomial(modeBParams)),
+    () =>
+      mode === 'modeA'
+        ? modeAToPolynomial(modeAParams)
+        : modeBToPolynomial(modeBParams),
     [mode, modeAParams, modeBParams]
   );
 
@@ -122,16 +144,41 @@ export const ThirdOrderModule: React.FC = () => {
   );
 
   const metrics = useMemo(
-    () => computeTransientMetrics(plant, poles, insights.stability, signal, tSim, settlingBand),
+    () =>
+      computeTransientMetrics(
+        plant,
+        poles,
+        insights.stability,
+        signal,
+        tSim,
+        settlingBand
+      ),
     [plant, poles, insights.stability, signal, tSim, settlingBand]
   );
 
-  // Clamp cursorTime if tSim shrinks
-  useEffect(() => {
-    setCursorTime((prev) => Math.min(tSim, prev));
-  }, [tSim]);
+  const stepDetails = useMemo(
+    () =>
+      computeStepOverlayDetails(
+        plant,
+        poles,
+        insights.stability,
+        signal,
+        tSim,
+        settlingBand,
+        metrics.peakValue
+      ),
+    [
+      plant,
+      poles,
+      insights.stability,
+      signal,
+      tSim,
+      settlingBand,
+      metrics.peakValue,
+    ]
+  );
 
-  // Real-time progressive animation loop when simState === 'running'
+  // Progressive animation loop when simState === 'running'
   useEffect(() => {
     if (simState !== 'running') return;
     const total = simulation.samples.length;
@@ -143,20 +190,16 @@ export const ThirdOrderModule: React.FC = () => {
         const next = (Number.isFinite(prev) ? prev : 1) + stepIncrement;
         if (next >= total) {
           setSimState('completed');
-          setCursorTime(tSim);
           return total;
         }
-        const sample = simulation.samples[Math.max(0, next - 1)];
-        if (sample) setCursorTime(sample.t);
         return next;
       });
     }, 30);
 
     return () => window.clearInterval(timer);
-  }, [simState, simulation.samples, tSim]);
+  }, [simState, simulation.samples]);
 
   const visibleSamples = useMemo(() => {
-    if (simState === 'cleared') return [];
     if (simState === 'running' || simState === 'paused') {
       const count = Math.max(2, Math.min(simulation.samples.length, playbackCount));
       return simulation.samples.slice(0, count);
@@ -165,8 +208,8 @@ export const ThirdOrderModule: React.FC = () => {
   }, [simState, simulation.samples, playbackCount]);
 
   // Handlers
-  const reactivateIfCleared = () => {
-    if (simState === 'cleared' || simState === 'paused' || simState === 'running') {
+  const syncReadyIfPlaying = () => {
+    if (simState === 'paused' || simState === 'running') {
       setSimState('ready');
       setPlaybackCount(Infinity);
     }
@@ -174,40 +217,40 @@ export const ThirdOrderModule: React.FC = () => {
 
   const handleModeChange = (nextMode: ModelMode) => {
     setMode(nextMode);
-    reactivateIfCleared();
+    syncReadyIfPlaying();
   };
 
   const handleModeAChange = (next: ModeAParams) => {
     setModeAParams(next);
-    reactivateIfCleared();
+    syncReadyIfPlaying();
   };
 
   const handleModeBChange = (next: ModeBParams) => {
     setModeBParams(next);
-    reactivateIfCleared();
+    syncReadyIfPlaying();
   };
 
   const handleSignalChange = (next: InputSignalConfig) => {
     setSignal(next);
-    reactivateIfCleared();
+    syncReadyIfPlaying();
   };
 
   const handleRun = () => {
     setPlaybackCount(2);
-    setCursorTime(0);
     setSimState('running');
   };
 
   const handlePause = () => {
-    if (simState === 'running') {
-      setSimState('paused');
-    }
+    if (simState === 'running') setSimState('paused');
   };
 
   const handleResume = () => {
-    if (simState === 'paused') {
-      setSimState('running');
-    }
+    if (simState === 'paused') setSimState('running');
+  };
+
+  const handleResetSim = () => {
+    setSimState('ready');
+    setPlaybackCount(Infinity);
   };
 
   const handleResetAll = () => {
@@ -218,9 +261,10 @@ export const ThirdOrderModule: React.FC = () => {
     setTSim(10);
     setDt(0.02);
     setSettlingBand('2%');
+    setShowRef(true);
+    setShowStepSpecs(true);
     setSimState('ready');
     setPlaybackCount(Infinity);
-    setCursorTime(2.0);
   };
 
   const handleApplyPreset = (preset: ThirdOrderPreset) => {
@@ -234,440 +278,517 @@ export const ThirdOrderModule: React.FC = () => {
     setPlaybackCount(Infinity);
   };
 
-  const statusMeta: Record<SimRunState, { label: string; colorClass: string }> = {
-    ready: { label: '● Ready', colorClass: 'text-emerald-700 dark:text-emerald-400' },
-    running: { label: '▶ Running', colorClass: 'text-sky-700 dark:text-sky-400' },
-    paused: { label: '⏸ Paused', colorClass: 'text-amber-700 dark:text-amber-400' },
-    completed: { label: '✓ Completed', colorClass: 'text-emerald-700 dark:text-emerald-400' },
-    cleared: { label: '○ Cleared', colorClass: 'text-slate-500 dark:text-slate-400' },
-  };
+  const activeTfTex =
+    mode === 'modeA'
+      ? formatModeAFactoredTex(modeAParams)
+      : formatPolynomialTex(plant);
 
-  const gridColumnsClass =
-    !leftCollapsed && !rightCollapsed
-      ? 'lg:grid-cols-[330px_minmax(0,1fr)_360px]'
-      : leftCollapsed && !rightCollapsed
-      ? 'lg:grid-cols-[minmax(0,1fr)_360px]'
-      : !leftCollapsed && rightCollapsed
-      ? 'lg:grid-cols-[330px_minmax(0,1fr)]'
-      : 'lg:grid-cols-1';
+  const signalDisplayTex = getScaledSignalTex(signal);
 
   return (
-    <div
-      className={
-        isFullscreen
-          ? 'fixed inset-0 z-50 bg-slate-50 dark:bg-[#0B0E17] flex flex-col overflow-y-auto lg:overflow-hidden'
-          : 'flex-1 flex flex-col gap-4'
-      }
-    >
-      {/* Third-Order System Lab Header (Normal Mode) */}
+    <div className="flex-1 flex flex-col gap-4">
+      {/* System Information Bar (matches 1st & 2nd order modules) */}
       {!isFullscreen && (
-        <section className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-3 sm:px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 min-w-0">
-          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 min-w-0">
-            <h2 className="font-display text-base font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap">
-              THIRD-ORDER SYSTEM LAB
-            </h2>
-            <span className="text-slate-300 dark:text-slate-700 hidden sm:inline" aria-hidden="true">
-              ·
-            </span>
-            <span className="text-xs text-slate-600 dark:text-slate-400 sm:whitespace-nowrap">
-              Interactive Time-Domain Response Analyzer
-            </span>
-            <span className="text-slate-300 dark:text-slate-700 hidden md:inline" aria-hidden="true">
-              ·
-            </span>
-            <span className="text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
-              Third Order
-            </span>
-            <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
-              ·
-            </span>
-            <span
-              data-testid="sim-status-indicator"
-              className={`text-xs font-medium whitespace-nowrap ${statusMeta[simState].colorClass}`}
-            >
-              {statusMeta[simState].label}
-            </span>
+        <section className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-4 py-2.5 flex flex-wrap xl:flex-nowrap items-center justify-between gap-3">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-3 sm:gap-4 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                3rd-Order
+              </span>
+              <Tex
+                math={activeTfTex}
+                className="text-xs sm:text-sm text-slate-900 dark:text-slate-100 overflow-x-auto"
+              />
+            </div>
+
+            <div className="hidden 2xl:flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+              <span>Input:</span>
+              <Tex
+                math={`${signalDisplayTex.exprTex} \\;\\cdot\\; ${signalDisplayTex.laplaceTex}`}
+                className="text-slate-800 dark:text-slate-200"
+              />
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-            {simState === 'running' ? (
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            <span className="text-xs text-slate-500 dark:text-slate-400 mr-0.5 whitespace-nowrap">
+              Test Cases:
+            </span>
+            {THIRD_ORDER_PRESETS.map((p) => (
               <button
+                key={p.id}
                 type="button"
-                onClick={handlePause}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded bg-amber-500 hover:bg-amber-600 dark:bg-amber-400 dark:hover:bg-amber-300 text-slate-950 transition-colors whitespace-nowrap"
+                title={p.description}
+                onClick={() => handleApplyPreset(p)}
+                className="px-2 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0"
               >
-                <Pause className="w-3.5 h-3.5" />
-                <span>Pause</span>
+                {p.label}
               </button>
-            ) : simState === 'paused' ? (
-              <button
-                type="button"
-                onClick={handleResume}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded bg-sky-600 hover:bg-sky-700 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 transition-colors whitespace-nowrap"
-              >
-                <Play className="w-3.5 h-3.5" />
-                <span>Resume</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleRun}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded bg-sky-600 hover:bg-sky-700 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 transition-colors whitespace-nowrap"
-              >
-                <Play className="w-3.5 h-3.5" />
-                <span>Play</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setLeftCollapsed((c) => !c)}
-              aria-expanded={!leftCollapsed}
-              aria-label={leftCollapsed ? 'Expand configuration panel' : 'Collapse configuration panel'}
-              className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
-            >
-              {leftCollapsed ? <PanelLeftOpen className="w-3.5 h-3.5" /> : <PanelLeftClose className="w-3.5 h-3.5" />}
-              <span>{leftCollapsed ? 'Show Config' : 'Hide Config'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setRightCollapsed((c) => !c)}
-              aria-expanded={!rightCollapsed}
-              aria-label={rightCollapsed ? 'Expand insights panel' : 'Collapse insights panel'}
-              className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
-            >
-              {rightCollapsed ? <PanelRightOpen className="w-3.5 h-3.5" /> : <PanelRightClose className="w-3.5 h-3.5" />}
-              <span>{rightCollapsed ? 'Show Insights' : 'Hide Insights'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleResetAll}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset</span>
-            </button>
-
+            ))}
+            <span
+              className="hidden sm:inline-block w-px h-5 bg-slate-200 dark:bg-slate-700 mx-0.5"
+              aria-hidden="true"
+            />
             <button
               type="button"
               onClick={() => setIsDocsOpen(true)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
+              aria-label="Open third-order mathematical reference"
+              className="inline-flex items-center gap-1.5 px-2 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0"
             >
               <BookOpen className="w-3.5 h-3.5" />
-              <span>About / Docs</span>
+              <span>Docs</span>
             </button>
-
             <button
               type="button"
-              onClick={() => setIsFullscreen((f) => !f)}
-              aria-label={isFullscreen ? 'Exit fullscreen lab' : 'Fullscreen lab workspace'}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded border border-sky-600/40 dark:border-sky-400/40 bg-sky-50 hover:bg-sky-100 dark:bg-sky-500/10 dark:hover:bg-sky-500/20 text-sky-700 dark:text-sky-300 transition-colors whitespace-nowrap"
+              onClick={() => setIsFullscreen(true)}
+              aria-label="Fullscreen simulator workspace"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-sky-600/40 dark:border-sky-400/40 bg-sky-50 hover:bg-sky-100 dark:bg-sky-500/10 dark:hover:bg-sky-500/20 text-sky-700 dark:text-sky-300 transition-colors whitespace-nowrap shrink-0"
             >
-              {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-              <span>{isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}</span>
+              <Maximize2 className="w-3.5 h-3.5" />
+              <span>Fullscreen</span>
             </button>
           </div>
         </section>
       )}
 
-      {/* Fullscreen Sticky Controls Header */}
+      {/* Fullscreen Workspace Mode (matches 1st & 2nd order modules) */}
       {isFullscreen && (
-        <div className="sticky top-0 z-20 shrink-0 bg-white dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 px-4 py-2.5 shadow-xs space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                3rd-Order LTI Lab
-              </span>
-              <span className={`text-xs font-medium whitespace-nowrap ${statusMeta[simState].colorClass}`}>
-                {statusMeta[simState].label}
-              </span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              {simState === 'running' ? (
-                <button
-                  type="button"
-                  onClick={handlePause}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded bg-amber-500 hover:bg-amber-600 dark:bg-amber-400 dark:hover:bg-amber-300 text-slate-950 transition-colors whitespace-nowrap"
-                >
-                  <Pause className="w-3.5 h-3.5" />
-                  <span>Pause</span>
-                </button>
-              ) : simState === 'paused' ? (
-                <button
-                  type="button"
-                  onClick={handleResume}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded bg-sky-600 hover:bg-sky-700 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 transition-colors whitespace-nowrap"
-                >
-                  <Play className="w-3.5 h-3.5" />
-                  <span>Resume</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleRun}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded bg-sky-600 hover:bg-sky-700 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 transition-colors whitespace-nowrap"
-                >
-                  <Play className="w-3.5 h-3.5" />
-                  <span>Play</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={handleResetAll}
-                className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
-              >
-                <RotateCcw className="w-3 h-3" />
-                <span>Reset</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setIsFullscreen(false)}
-                aria-label="Exit fullscreen workspace"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-slate-300 dark:border-slate-600 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 transition-colors whitespace-nowrap"
-              >
-                <Minimize2 className="w-3.5 h-3.5" />
-                <span>Exit Fullscreen</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 text-xs">
-            <div className="flex items-center gap-1.5">
-              <span className="font-medium text-slate-600 dark:text-slate-400">Mode:</span>
-              <button
-                type="button"
-                onClick={() => handleModeChange(mode === 'modeA' ? 'modeB' : 'modeA')}
-                className="px-2 py-0.5 text-xs font-medium rounded bg-sky-100 dark:bg-sky-500/20 text-sky-800 dark:text-sky-300"
-              >
-                {mode === 'modeA' ? 'Mode A (2nd + p₃)' : 'Mode B (Polynomial)'}
-              </button>
-            </div>
-            {mode === 'modeA' ? (
-              <>
-                <div className="flex items-center gap-1.5">
-                  <span>K:</span>
-                  <input
-                    type="number"
-                    step={0.1}
-                    value={modeAParams.K}
-                    onChange={(e) => handleModeAChange({ ...modeAParams, K: parseFloat(e.target.value) || 0 })}
-                    className="w-16 px-1.5 py-0.5 text-right font-mono text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-                  />
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <span>ωₙ:</span>
-                  <input
-                    type="number"
-                    step={0.1}
-                    value={modeAParams.wn}
-                    onChange={(e) => handleModeAChange({ ...modeAParams, wn: Math.max(0.05, parseFloat(e.target.value) || 1) })}
-                    className="w-16 px-1.5 py-0.5 text-right font-mono text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-                  />
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <span>ζ:</span>
-                  <input
-                    type="number"
-                    step={0.05}
-                    value={modeAParams.zeta}
-                    onChange={(e) => handleModeAChange({ ...modeAParams, zeta: parseFloat(e.target.value) || 0 })}
-                    className="w-16 px-1.5 py-0.5 text-right font-mono text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-                  />
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <span>p₃:</span>
-                  <input
-                    type="number"
-                    step={0.1}
-                    value={modeAParams.p3}
-                    onChange={(e) => handleModeAChange({ ...modeAParams, p3: parseFloat(e.target.value) || 1 })}
-                    className="w-16 px-1.5 py-0.5 text-right font-mono text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-                  />
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="flex items-center gap-1.5">
-                  <span>K:</span>
-                  <input
-                    type="number"
-                    step={0.1}
-                    value={modeBParams.K}
-                    onChange={(e) => handleModeBChange({ ...modeBParams, K: parseFloat(e.target.value) || 0 })}
-                    className="w-16 px-1.5 py-0.5 text-right font-mono text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-                  />
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <span>a₂:</span>
-                  <input
-                    type="number"
-                    step={0.1}
-                    value={modeBParams.a2}
-                    onChange={(e) => handleModeBChange({ ...modeBParams, a2: parseFloat(e.target.value) || 0 })}
-                    className="w-16 px-1.5 py-0.5 text-right font-mono text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-                  />
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <span>a₁:</span>
-                  <input
-                    type="number"
-                    step={0.1}
-                    value={modeBParams.a1}
-                    onChange={(e) => handleModeBChange({ ...modeBParams, a1: parseFloat(e.target.value) || 0 })}
-                    className="w-16 px-1.5 py-0.5 text-right font-mono text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-                  />
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <span>a₀:</span>
-                  <input
-                    type="number"
-                    step={0.1}
-                    value={modeBParams.a0}
-                    onChange={(e) => handleModeBChange({ ...modeBParams, a0: parseFloat(e.target.value) || 0 })}
-                    className="w-16 px-1.5 py-0.5 text-right font-mono text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-                  />
-                </div>
-              </>
-            )}
-            <div className="flex items-center gap-1 p-0.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
-              {(['impulse', 'step', 'ramp', 'parabolic'] as const).map((sigType) => (
-                <button
-                  key={sigType}
-                  type="button"
-                  onClick={() => handleSignalChange({ ...signal, type: sigType })}
-                  className={`px-2 py-0.5 text-xs font-medium rounded capitalize ${
-                    signal.type === sigType
-                      ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800'
+        <div className="fixed inset-0 z-50 bg-slate-50 dark:bg-[#0B0E17] flex flex-col overflow-y-auto lg:overflow-hidden">
+          <div className="sticky top-0 z-20 shrink-0 bg-white dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 px-4 py-2.5 shadow-xs space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-4">
+                <span className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  3rd-Order LTI
+                </span>
+                <Tex
+                  math={activeTfTex}
+                  className="text-xs text-slate-800 dark:text-slate-200"
+                />
+                <span
+                  className={`text-xs ${
+                    insights.stability === 'stable'
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : insights.stability === 'marginally-stable'
+                      ? 'text-amber-700 dark:text-amber-400'
+                      : 'text-rose-600 dark:text-rose-400'
                   }`}
                 >
-                  {sigType}
+                  {insights.stabilityLabel}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {THIRD_ORDER_PRESETS.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => handleApplyPreset(p)}
+                    className="px-2 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
+                  >
+                    {p.label}
+                  </button>
+                ))}
+                {simState === 'running' ? (
+                  <button
+                    type="button"
+                    onClick={handlePause}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-amber-500/50 bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300 transition-colors"
+                  >
+                    <Pause className="w-3 h-3" />
+                    <span>Pause</span>
+                  </button>
+                ) : simState === 'paused' ? (
+                  <button
+                    type="button"
+                    onClick={handleResume}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950 transition-colors"
+                  >
+                    <Play className="w-3 h-3" />
+                    <span>Resume</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleRun}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-sky-600/40 bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300 transition-colors"
+                  >
+                    <Play className="w-3 h-3" />
+                    <span>Run</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleResetAll}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Reset</span>
                 </button>
-              ))}
+                <button
+                  type="button"
+                  onClick={() => setIsFullscreen(false)}
+                  aria-label="Exit fullscreen workspace"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-slate-300 dark:border-slate-600 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 transition-colors whitespace-nowrap"
+                >
+                  <Minimize2 className="w-3.5 h-3.5" />
+                  <span>Exit Fullscreen</span>
+                </button>
+              </div>
             </div>
-            <div className="flex items-center gap-1.5">
-              <span>Tₛᵢₘ:</span>
-              <input
-                type="number"
-                step={0.5}
-                value={tSim}
-                onChange={(e) => setTSim(Math.max(0.5, parseFloat(e.target.value) || 5))}
-                className="w-16 px-1.5 py-0.5 text-right font-mono text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-              />
-            </div>
-          </div>
-        </div>
-      )}
 
-      {/* Main Workspace (Normal vs Fullscreen Side-by-Side) */}
-      {isFullscreen ? (
-        <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start p-3 sm:p-4 overflow-y-auto lg:overflow-hidden">
-          <div className="lg:col-span-5 h-full">
-            <RightInsightsPanel
-              poles={poles}
-              modalContributions={modalContributions}
-              insights={insights}
-              sPlaneOnly={true}
-            />
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2 border-t border-slate-100 dark:border-slate-800/80">
+              {/* Model Switcher */}
+              <div className="flex items-center gap-0.5 p-0.5 rounded bg-slate-100 dark:bg-slate-800">
+                <button
+                  type="button"
+                  onClick={() => handleModeChange('modeA')}
+                  className={`px-2 py-0.5 text-xs font-medium rounded transition-colors ${
+                    mode === 'modeA'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-50 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  2nd + <Tex math="p_3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleModeChange('modeB')}
+                  className={`px-2 py-0.5 text-xs font-medium rounded transition-colors ${
+                    mode === 'modeB'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-50 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Poly
+                </button>
+              </div>
+
+              {mode === 'modeA' ? (
+                <>
+                  <div className="flex items-center gap-1.5">
+                    <label htmlFor="to-fs-k" className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      <Tex math="K" />
+                    </label>
+                    <input
+                      id="to-fs-k"
+                      type="number"
+                      step={0.1}
+                      value={modeAParams.K}
+                      onChange={(e) => {
+                        const v = parseFloat(e.target.value);
+                        if (!Number.isNaN(v)) handleModeAChange({ ...modeAParams, K: v });
+                      }}
+                      className="w-16 px-1.5 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <label htmlFor="to-fs-wn" className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      <Tex math="\omega_n" />
+                    </label>
+                    <input
+                      id="to-fs-wn"
+                      type="number"
+                      step={0.1}
+                      min={0.05}
+                      value={modeAParams.wn}
+                      onChange={(e) => {
+                        const v = parseFloat(e.target.value);
+                        if (!Number.isNaN(v)) handleModeAChange({ ...modeAParams, wn: Math.max(0.05, v) });
+                      }}
+                      className="w-16 px-1.5 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <label htmlFor="to-fs-zeta" className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      <Tex math="\zeta" />
+                    </label>
+                    <input
+                      id="to-fs-zeta"
+                      type="number"
+                      step={0.02}
+                      value={modeAParams.zeta}
+                      onChange={(e) => {
+                        const v = parseFloat(e.target.value);
+                        if (!Number.isNaN(v)) handleModeAChange({ ...modeAParams, zeta: v });
+                      }}
+                      className="w-16 px-1.5 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <label htmlFor="to-fs-p3" className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      <Tex math="p_3" />
+                    </label>
+                    <input
+                      id="to-fs-p3"
+                      type="number"
+                      step={0.1}
+                      value={modeAParams.p3}
+                      onChange={(e) => {
+                        const v = parseFloat(e.target.value);
+                        if (!Number.isNaN(v)) handleModeAChange({ ...modeAParams, p3: v });
+                      }}
+                      className="w-16 px-1.5 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center gap-1.5">
+                    <label htmlFor="to-fs-bk" className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      <Tex math="K" />
+                    </label>
+                    <input
+                      id="to-fs-bk"
+                      type="number"
+                      step={0.1}
+                      value={modeBParams.K}
+                      onChange={(e) => {
+                        const v = parseFloat(e.target.value);
+                        if (!Number.isNaN(v)) handleModeBChange({ ...modeBParams, K: v });
+                      }}
+                      className="w-16 px-1.5 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <label htmlFor="to-fs-a2" className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      <Tex math="a_2" />
+                    </label>
+                    <input
+                      id="to-fs-a2"
+                      type="number"
+                      step={0.1}
+                      value={modeBParams.a2}
+                      onChange={(e) => {
+                        const v = parseFloat(e.target.value);
+                        if (!Number.isNaN(v)) handleModeBChange({ ...modeBParams, a2: v });
+                      }}
+                      className="w-16 px-1.5 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <label htmlFor="to-fs-a1" className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      <Tex math="a_1" />
+                    </label>
+                    <input
+                      id="to-fs-a1"
+                      type="number"
+                      step={0.1}
+                      value={modeBParams.a1}
+                      onChange={(e) => {
+                        const v = parseFloat(e.target.value);
+                        if (!Number.isNaN(v)) handleModeBChange({ ...modeBParams, a1: v });
+                      }}
+                      className="w-16 px-1.5 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <label htmlFor="to-fs-a0" className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      <Tex math="a_0" />
+                    </label>
+                    <input
+                      id="to-fs-a0"
+                      type="number"
+                      step={0.1}
+                      value={modeBParams.a0}
+                      onChange={(e) => {
+                        const v = parseFloat(e.target.value);
+                        if (!Number.isNaN(v)) handleModeBChange({ ...modeBParams, a0: v });
+                      }}
+                      className="w-16 px-1.5 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                </>
+              )}
+
+              {/* Test Signals */}
+              <div className="flex items-center gap-1 p-0.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                {SIGNALS.map((sig) => {
+                  const active = signal.type === sig.id;
+                  return (
+                    <button
+                      key={sig.id}
+                      type="button"
+                      onClick={() => handleSignalChange({ ...signal, type: sig.id })}
+                      className={`px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {sig.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Time Window */}
+              <div className="flex items-center gap-1.5">
+                <label htmlFor="to-fs-tsim" className="text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                  <Tex math="T_{\text{sim}}" />
+                </label>
+                <input
+                  id="to-fs-tsim"
+                  type="number"
+                  min={0.5}
+                  max={60}
+                  step={0.5}
+                  value={tSim}
+                  onChange={(e) => {
+                    const v = parseFloat(e.target.value);
+                    if (!Number.isNaN(v)) {
+                      setTSim(Math.max(0.5, Math.min(60, v)));
+                      syncReadyIfPlaying();
+                    }
+                  }}
+                  className="w-16 px-1.5 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                />
+              </div>
+
+              {/* Settling Band */}
+              <div className="flex items-center gap-0.5 p-0.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                {(['2%', '5%'] as const).map((band) => (
+                  <button
+                    key={band}
+                    type="button"
+                    onClick={() => setSettlingBand(band)}
+                    className={`px-2 py-0.5 text-xs rounded transition-colors ${
+                      settlingBand === band
+                        ? 'bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Tex math={`\\pm ${band.replace('%', '\\%')}`} />
+                  </button>
+                ))}
+              </div>
+
+              <label className="flex items-center gap-1.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={showRef}
+                  onChange={(e) => setShowRef(e.target.checked)}
+                  className="w-3.5 h-3.5 accent-sky-600 dark:accent-sky-400 rounded cursor-pointer"
+                />
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                  Show <Tex math="r(t)" />
+                </span>
+              </label>
+
+              <label className="flex items-center gap-1.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={showStepSpecs}
+                  onChange={(e) => setShowStepSpecs(e.target.checked)}
+                  className="w-3.5 h-3.5 accent-sky-600 dark:accent-sky-400 rounded cursor-pointer"
+                />
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                  <Tex math="t_d,\, t_r,\, t_p,\, M_p,\, t_s" />
+                </span>
+              </label>
+            </div>
           </div>
-          <div className="lg:col-span-7 h-full flex flex-col gap-4">
-            <PlotlyResponseChart
+
+          <div className="flex-1 min-h-0 p-3 grid grid-cols-1 lg:grid-cols-12 gap-3">
+            <SPlanePoleMap poles={poles} insights={insights} fullscreen />
+            <TimeResponseChart
               samples={simulation.samples}
               visibleSamples={visibleSamples}
               signal={signal}
-              tSim={tSim}
-              cursorTime={cursorTime}
-              onCursorTimeChange={setCursorTime}
-              steadyStateY={metrics.steadyStateValue}
-              stability={insights.stability}
-              settlingBand={settlingBand}
-              simState={simState}
-              diverged={simulation.diverged}
-              isDark={isDark}
-              onRun={handleRun}
-              onPause={handlePause}
-              onResume={handleResume}
-            />
-          </div>
-        </div>
-      ) : (
-        <div className={`flex-1 grid grid-cols-1 ${gridColumnsClass} gap-4 items-start`}>
-          {!leftCollapsed && (
-            <LeftConfigPanel
-              mode={mode}
-              onModeChange={handleModeChange}
-              modeAParams={modeAParams}
-              onModeAChange={handleModeAChange}
-              modeBParams={modeBParams}
-              onModeBChange={handleModeBChange}
               plant={plant}
-              signal={signal}
-              onSignalChange={handleSignalChange}
-              tSim={tSim}
-              onTSimChange={(val) => {
-                setTSim(val);
-                reactivateIfCleared();
-              }}
-              dt={dt}
-              onDtChange={(val) => {
-                setDt(val);
-                reactivateIfCleared();
-              }}
-              settlingBand={settlingBand}
-              onSettlingBandChange={setSettlingBand}
-              onApplyPreset={handleApplyPreset}
-            />
-          )}
-
-          {/* Center Panel: Time-Domain Visualization, Performance Metrics & Insights Below */}
-          <div className="min-w-0 flex flex-col gap-4">
-            <PlotlyResponseChart
-              samples={simulation.samples}
-              visibleSamples={visibleSamples}
-              signal={signal}
-              tSim={tSim}
-              cursorTime={cursorTime}
-              onCursorTimeChange={setCursorTime}
-              steadyStateY={metrics.steadyStateValue}
+              metrics={metrics}
+              stepDetails={stepDetails}
               stability={insights.stability}
+              tSim={tSim}
               settlingBand={settlingBand}
+              showRef={showRef}
+              showStepSpecs={showStepSpecs}
               simState={simState}
               diverged={simulation.diverged}
-              isDark={isDark}
+              fullscreen
               onRun={handleRun}
               onPause={handlePause}
               onResume={handleResume}
-            />
-
-            <PerformanceMetricsGrid
-              metrics={metrics}
-              signal={signal}
-              stability={insights.stability}
-            />
-
-            <RightInsightsPanel
-              poles={poles}
-              modalContributions={modalContributions}
-              insights={insights}
-              insightsOnly={true}
+              onResetSim={handleResetSim}
             />
           </div>
-
-          {!rightCollapsed && (
-            <RightInsightsPanel
-              poles={poles}
-              modalContributions={modalContributions}
-              insights={insights}
-              sPlaneOnly={true}
-            />
-          )}
         </div>
       )}
+
+      {/* Main Three-Column Dashboard */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 xl:grid-cols-[310px_minmax(0,5fr)_minmax(0,7fr)] gap-4 items-stretch">
+        {/* LEFT COLUMN: Parameters & Test Inputs */}
+        <div className="lg:col-span-4 xl:col-span-1">
+          <LeftConfigPanel
+            mode={mode}
+            onModeChange={handleModeChange}
+            modeAParams={modeAParams}
+            onModeAChange={handleModeAChange}
+            modeBParams={modeBParams}
+            onModeBChange={handleModeBChange}
+            plant={plant}
+            insights={insights}
+            signal={signal}
+            onSignalChange={handleSignalChange}
+            tSim={tSim}
+            onTSimChange={(val) => {
+              setTSim(val);
+              syncReadyIfPlaying();
+            }}
+            dt={dt}
+            onDtChange={(val) => {
+              setDt(val);
+              syncReadyIfPlaying();
+            }}
+            settlingBand={settlingBand}
+            onSettlingBandChange={setSettlingBand}
+            showRef={showRef}
+            onShowRefChange={setShowRef}
+            showStepSpecs={showStepSpecs}
+            onShowStepSpecsChange={setShowStepSpecs}
+            onReset={handleResetAll}
+          />
+        </div>
+
+        {/* CENTER COLUMN: Complex s-Plane Pole Map */}
+        <div className="lg:col-span-8 xl:col-span-1 min-w-0">
+          <SPlanePoleMap poles={poles} insights={insights} />
+        </div>
+
+        {/* RIGHT COLUMN: Time-Domain Response y(t) */}
+        <div className="lg:col-span-12 xl:col-span-1 min-w-0">
+          <TimeResponseChart
+            samples={simulation.samples}
+            visibleSamples={visibleSamples}
+            signal={signal}
+            plant={plant}
+            metrics={metrics}
+            stepDetails={stepDetails}
+            stability={insights.stability}
+            tSim={tSim}
+            settlingBand={settlingBand}
+            showRef={showRef}
+            showStepSpecs={showStepSpecs}
+            simState={simState}
+            diverged={simulation.diverged}
+            onRun={handleRun}
+            onPause={handlePause}
+            onResume={handleResume}
+            onResetSim={handleResetSim}
+          />
+        </div>
+      </div>
+
+      {/* BOTTOM SECTION: Full-Width Analytical Connection & Metrics */}
+      <AnalyticalSection
+        plant={plant}
+        poles={poles}
+        modalContributions={modalContributions}
+        insights={insights}
+        metrics={metrics}
+        stepDetails={stepDetails}
+        signal={signal}
+        settlingBand={settlingBand}
+      />
 
       <DocsModal isOpen={isDocsOpen} onClose={() => setIsDocsOpen(false)} />
     </div>
