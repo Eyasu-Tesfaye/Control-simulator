@@ -12,14 +12,63 @@ This web-based simulator supports time-domain analysis of 1st-, 2nd-, and 3rd-or
 
 ---
 
+## Running the Simulator Locally
+
+### Prerequisites
+
+- **Node.js** (v18+ recommended) and **npm**
+
+### Steps
+
+1. Clone the repository:
+
+```bash
+git clone [https://github.com/Eyasu-Tesfaye/Control-simulator.git](https://github.com/Eyasu-Tesfaye/Control-simulator.git)
+cd Control-simulator
+```
+
+### 2. Install Dependencies
+
+```bash
+npm install
+```
+
+### 3. Run Development Server
+
+```bash
+npm run dev
+```
+
+The application will start locally at:
+
+```
+http://localhost:3000
+```
+
+Open this URL in your web browser to interact with the simulator.
+
+### 4. Build for Production
+
+To generate a production-ready optimized build:
+
+```bash
+npm run build
+```
+
+To locally preview the production build:
+
+```bash
+npm run preview
+```
+
 ## Work Division
 
-| Area                | Eyasu Tesfaye                                                                  | Abenezer Ferede                                                                                                           |
-| :------------------ | :----------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------ |
+| Area                | Eyasu Tesfaye                                                                  | Abenezer Ferede                                                                                 |
+| :------------------ | :----------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------- |
 | **Models & Inputs** | 1st- & 2nd-order ($K, \tau, \omega_n, \zeta$), inputs/sliders, damping presets | 3rd-order (K, poles/polynomial), inputs/sliders, test inputs (δ(t), u(t), t · u(t), ½t² · u(t)) |
-| **Math Solver**     | Poles & responses for 1st- & 2nd-order across all 4 inputs                     | Poles & responses for 3rd-order across all 4 inputs                                                                       |
-| **Visualization**   | Complex $s$-plane plot, LHP/RHP regions, damping angles, pole readout          | Time-domain plot ($y(t)$, r(t)), time-window controls, hover readouts                                                   |
-| **Analysis**        | Transient & steady-state metrics ($t_r, t_s, t_p, \%OS, e_{ss}$, stability)    | Pole-to-response insights (pole location, $j\omega$ distance, damping, 3rd-pole effect)                                   |
+| **Math Solver**     | Poles & responses for 1st- & 2nd-order across all 4 inputs                     | Poles & responses for 3rd-order across all 4 inputs                                             |
+| **Visualization**   | Complex $s$-plane plot, LHP/RHP regions, damping angles, pole readout          | Time-domain plot ($y(t)$, r(t)), time-window controls, hover readouts                           |
+| **Analysis**        | Transient & steady-state metrics ($t_r, t_s, t_p, \%OS, e_{ss}$, stability)    | Pole-to-response insights (pole location, $j\omega$ distance, damping, 3rd-pole effect)         |
 
 ---
 
@@ -73,66 +122,9 @@ control-simulator/
 
 ---
 
-## Summary of Comparative Observations (1st-, 2nd-, & 3rd-Order Systems)
-
-- **1st-Order vs. 2nd-Order:** A 1st-order system with a single real LHP pole produces non-oscillatory exponential rise/decay to a step input without overshoot, with settling speed set by time constant $\tau$ (distance from the imaginary axis). A 2nd-order system introduces complex conjugate poles when underdamped ($0 < \zeta < 1$), producing damped oscillations at frequency $\omega_d = \omega_n\sqrt{1-\zeta^2}$, overshoot governed by damping ratio/angle, and faster rise/transient behavior depending on pole placement.
-- **2nd-Order vs. 3rd-Order:** Adding a third pole introduces an additional exponential or oscillatory mode. When the third pole lies well to the left of dominant complex poles (significantly faster decay), the 3rd-order response closely resembles the 2nd-order approximation; when closer to the $j\omega$-axis or in the RHP, it noticeably modifies transient speed, overshoot/shape, or stability.
-- **Pole Location & Test Signal Effects:** Open-LHP poles decay over time for bounded inputs, poles on the $j\omega$-axis produce sustained oscillations, and RHP poles cause unbounded growth (instability). Higher-order test signals (ramp and parabolic compared to step and impulse) increase tracking demand and affect steady-state error behavior.
-
----
-
-## Running the Simulator Locally
-
-### Prerequisites
-
-- **Node.js** (v18+ recommended) and **npm**
-
-### Steps
-
-1. Clone the repository:
-
-```bash
-git clone [https://github.com/Eyasu-Tesfaye/Control-simulator.git](https://github.com/Eyasu-Tesfaye/Control-simulator.git)
-cd Control-simulator
-```
-
-### 2. Install Dependencies
-
-```bash
-npm install
-```
-
-### 3. Run Development Server
-
-```bash
-npm run dev
-```
-
-The application will start locally at:
-
-```
-http://localhost:3000
-```
-
-Open this URL in your web browser to interact with the simulator.
-
-### 4. Build for Production
-
-To generate a production-ready optimized build:
-
-```bash
-npm run build
-```
-
-To locally preview the production build:
-
-```bash
-npm run preview
-```
-
 ## Academic Integrity & References
 
-Developed for **Control Systems Assignment 3**:
+Developed for **Control Systems Assignment 1**:
 
 - Ogata, K. _Modern Control Engineering_, 5th Edition.
 - Nise, N. S. _Control Systems Engineering_, 8th Edition.
