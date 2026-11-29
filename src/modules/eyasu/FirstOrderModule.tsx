@@ -3,7 +3,6 @@ import katex from 'katex';
 import { Maximize2, Minimize2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 
 type TestSignal = 'impulse' | 'step' | 'ramp' | 'parabolic';
-type FirstOrderInputMode = 'canonical' | 'polynomial';
 
 interface DataPoint {
   t: number;
@@ -34,88 +33,6 @@ const Tex: React.FC<{ math: string; block?: boolean; className?: string }> = ({
     [math, block]
   );
   return <span className={className} dangerouslySetInnerHTML={{ __html: html }} />;
-};
-
-const NumericInput: React.FC<{
-  id?: string;
-  value: number;
-  step?: number;
-  min?: number;
-  max?: number;
-  decimals?: number;
-  ariaLabel?: string;
-  className?: string;
-  onCommit: (val: number) => void;
-}> = ({
-  id,
-  value,
-  step = 0.1,
-  min,
-  max,
-  decimals = 4,
-  ariaLabel,
-  className = '',
-  onCommit,
-}) => {
-  const formatVal = (v: number) => {
-    if (!Number.isFinite(v)) return '0';
-    const cleaned = Math.abs(v) < 1e-9 ? 0 : v;
-    return Number(cleaned.toFixed(decimals)).toString();
-  };
-
-  const [draft, setDraft] = useState<string>(() => formatVal(value));
-  const [focused, setFocused] = useState<boolean>(false);
-
-  useEffect(() => {
-    if (!focused) {
-      setDraft(formatVal(value));
-    }
-  }, [value, focused]);
-
-  const clampVal = (v: number) => {
-    let out = v;
-    if (min !== undefined) out = Math.max(min, out);
-    if (max !== undefined) out = Math.min(max, out);
-    return out;
-  };
-
-  return (
-    <input
-      id={id}
-      type="number"
-      step={step}
-      min={min}
-      max={max}
-      aria-label={ariaLabel}
-      value={draft}
-      onFocus={() => setFocused(true)}
-      onChange={(e) => {
-        const next = e.target.value;
-        setDraft(next);
-        const parsed = parseFloat(next);
-        if (!Number.isNaN(parsed) && Number.isFinite(parsed)) {
-          onCommit(clampVal(parsed));
-        }
-      }}
-      onBlur={() => {
-        setFocused(false);
-        const parsed = parseFloat(draft);
-        if (!Number.isNaN(parsed) && Number.isFinite(parsed)) {
-          const clamped = clampVal(parsed);
-          onCommit(clamped);
-          setDraft(formatVal(clamped));
-        } else {
-          setDraft(formatVal(value));
-        }
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') {
-          (e.currentTarget as HTMLInputElement).blur();
-        }
-      }}
-      className={className}
-    />
-  );
 };
 
 const PRESETS: FirstOrderPreset[] = [
@@ -175,33 +92,12 @@ function evalReference(signal: TestSignal, t: number): number {
   }
 }
 
-function evalFirstOrderPolyOutput(
-  b0: number,
-  a1: number,
-  a0: number,
-  signal: TestSignal,
-  t: number
-): number {
-  if (Math.abs(a0) < 1e-6) {
-    const g = b0 / a1;
-    switch (signal) {
-      case 'impulse':
-        return g;
-      case 'step':
-        return g * t;
-      case 'ramp':
-        return 0.5 * g * t * t;
-      case 'parabolic':
-        return (g * t * t * t) / 6;
-    }
-  }
-  const K = b0 / a0;
-  const tau = a1 / a0;
+function evalFirstOrderOutput(K: number, tau: number, signal: TestSignal, t: number): number {
   const expArg = -t / tau;
   const expVal = expArg > 30 ? Math.exp(30) : Math.exp(expArg);
   switch (signal) {
     case 'impulse':
-      return (b0 / a1) * expVal;
+      return (K / tau) * expVal;
     case 'step':
       return K * (1 - expVal);
     case 'ramp':
@@ -212,12 +108,8 @@ function evalFirstOrderPolyOutput(
 }
 
 export const FirstOrderModule: React.FC = () => {
-  const [inputMode, setInputMode] = useState<FirstOrderInputMode>('canonical');
-  const [paramK, setParamK] = useState<number>(1);
-  const [paramTau, setParamTau] = useState<number>(1.2);
-  const [b0, setB0] = useState<number>(1);
-  const [a1, setA1] = useState<number>(1.2);
-  const [a0, setA0] = useState<number>(1);
+  const [K, setK] = useState<number>(1);
+  const [tau, setTau] = useState<number>(1.2);
   const [signal, setSignal] = useState<TestSignal>('step');
   const [tSim, setTSim] = useState<number>(10);
   const [showRef, setShowRef] = useState<boolean>(true);
@@ -242,44 +134,9 @@ export const FirstOrderModule: React.FC = () => {
     };
   }, [isFullscreen]);
 
-  const safeParamTau = Math.abs(paramTau) < 0.02 ? (paramTau >= 0 ? 0.02 : -0.02) : paramTau;
-  const safeA1 = Math.abs(a1) < 0.02 ? (a1 >= 0 ? 0.02 : -0.02) : a1;
-
-  const b0Eff = inputMode === 'canonical' ? paramK : b0;
-  const a1Eff = inputMode === 'canonical' ? safeParamTau : safeA1;
-  const a0Eff = inputMode === 'canonical' ? 1 : a0;
-
-  const isIntegrator = Math.abs(a0Eff) < 1e-6;
-  const poleRe = -a0Eff / a1Eff;
-  const isStable = !isIntegrator && poleRe < 0;
-  const K = isIntegrator ? 0 : b0Eff / a0Eff;
-  const safeTau = isIntegrator ? 1e6 : a1Eff / a0Eff;
-
-  const switchInputMode = (nextMode: FirstOrderInputMode) => {
-    if (nextMode === inputMode) return;
-    if (nextMode === 'polynomial') {
-      setB0(Number(paramK.toFixed(4)));
-      setA1(Number(safeParamTau.toFixed(4)));
-      setA0(1);
-    } else {
-      if (!isIntegrator) {
-        setParamK(Number((b0Eff / a0Eff).toFixed(4)));
-        setParamTau(Number((a1Eff / a0Eff).toFixed(4)));
-      } else {
-        setParamK(b0Eff >= 0 ? 1 : -1);
-        setParamTau(Number((a1Eff / 0.02).toFixed(4)));
-      }
-    }
-    setInputMode(nextMode);
-  };
-
-  const applyPreset = (pK: number, pTau: number) => {
-    setParamK(pK);
-    setParamTau(pTau);
-    setB0(pK);
-    setA1(pTau);
-    setA0(1);
-  };
+  const safeTau = Math.abs(tau) < 0.02 ? (tau >= 0 ? 0.02 : -0.02) : tau;
+  const poleRe = -1 / safeTau;
+  const isStable = safeTau > 0;
 
   const simData = useMemo(() => {
     const count = 320;
@@ -288,7 +145,7 @@ export const FirstOrderModule: React.FC = () => {
 
     for (let i = 0; i <= count; i++) {
       const t = (i / count) * tSim;
-      let y = evalFirstOrderPolyOutput(b0Eff, a1Eff, a0Eff, signal, t);
+      let y = evalFirstOrderOutput(K, safeTau, signal, t);
       if (!Number.isFinite(y) || Math.abs(y) > 1e5) {
         diverged = true;
         y = Math.sign(y || 1) * 1e5;
@@ -297,7 +154,7 @@ export const FirstOrderModule: React.FC = () => {
       points.push({ t, y, r, e: r - y });
     }
     return { points, diverged };
-  }, [b0Eff, a1Eff, a0Eff, signal, tSim]);
+  }, [K, safeTau, signal, tSim]);
 
   // Analytical 1st-order step transient parameters
   const hasStepMetrics = isStable && Math.abs(K) > 1e-6;
@@ -315,24 +172,7 @@ export const FirstOrderModule: React.FC = () => {
   let steadyStateETex = '\\text{---}';
   let steadyNote: React.ReactNode = '';
 
-  if (isIntegrator) {
-    const g = b0Eff / a1Eff;
-    peakOrFinalBehavior =
-      signal === 'impulse' ? (
-        <>
-          Constant step at <Tex math={fmtFixed(g, 3)} />
-        </>
-      ) : (
-        'Unbounded integrator accumulation'
-      );
-    steadyStateYTex = signal === 'impulse' ? fmtFixed(g, 3) : '\\infty\\ (\\text{Integrator})';
-    steadyStateETex = signal === 'impulse' ? fmtFixed(-g, 3) : '\\infty\\ (\\text{Ramp/Grow})';
-    steadyNote = (
-      <>
-        Origin pole <Tex math="s_1 = 0" /> integrates input
-      </>
-    );
-  } else if (!isStable) {
+  if (!isStable) {
     peakOrFinalBehavior = 'Unbounded exponential growth';
     steadyStateYTex = '\\infty\\ (\\text{Unbounded})';
     steadyStateETex = '\\infty\\ (\\text{Unbounded})';
@@ -414,23 +254,7 @@ export const FirstOrderModule: React.FC = () => {
   let insightHeadline: React.ReactNode = '';
   const distFromJw = Math.abs(poleRe);
 
-  if (isIntegrator) {
-    insightHeadline = (
-      <>
-        Zero constant term (<Tex math="a_0 = 0" />) places a pole at the origin (<Tex math="s_1 = 0" />), turning the system into a pure integrator.
-      </>
-    );
-    insightBullets.push(
-      <>
-        Transfer function reduces to <Tex math={`G(s) = \\frac{${fmt(b0Eff / a1Eff, 3)}}{s}`} />, accumulating input area with zero exponential decay.
-      </>
-    );
-    insightBullets.push(
-      <>
-        An impulse yields a constant step <Tex math={`y(t) = ${fmt(b0Eff / a1Eff, 3)}`} />, while step, ramp, and parabolic inputs grow polynomially.
-      </>
-    );
-  } else if (!isStable) {
+  if (!isStable) {
     insightHeadline = (
       <>
         Right-half plane pole at <Tex math={`s_1 = +${fmt(poleRe, 3)}`} /> drives an unstable{' '}
@@ -619,36 +443,22 @@ export const FirstOrderModule: React.FC = () => {
 
   const hovered = useMemo<DataPoint | null>(() => {
     if (hoverT === null) return null;
-    let y = evalFirstOrderPolyOutput(b0Eff, a1Eff, a0Eff, signal, hoverT);
+    let y = evalFirstOrderOutput(K, safeTau, signal, hoverT);
     if (!Number.isFinite(y) || Math.abs(y) > 1e5) {
       y = Math.sign(y || 1) * 1e5;
     }
     const r = evalReference(signal, hoverT);
     return { t: hoverT, y, r, e: r - y };
-  }, [hoverT, b0Eff, a1Eff, a0Eff, signal]);
+  }, [hoverT, K, safeTau, signal]);
 
-  const activeSignalInfo = SIGNALS.find((s) => s.id === signal)!;
   const tauTex = Math.abs(safeTau - 1) < 1e-6 ? 's' : `${fmt(safeTau, 3)}s`;
-  const a1Tex = Math.abs(a1Eff - 1) < 1e-6 ? 's' : `${fmt(a1Eff, 3)}s`;
-  const a0SignTex = a0Eff >= 0 ? `+ ${fmt(a0Eff, 3)}` : `- ${fmt(Math.abs(a0Eff), 3)}`;
-  const b0OverA1 = b0Eff / a1Eff;
-  const poleDenomTex = isIntegrator
-    ? 's'
-    : `s ${-poleRe >= 0 ? `+ ${fmt(-poleRe, 3)}` : `- ${fmt(Math.abs(-poleRe), 3)}`}`;
-
-  const tfFullTex =
-    inputMode === 'polynomial'
-      ? isIntegrator
-        ? `G(s) = \\frac{${fmt(b0Eff, 3)}}{${a1Tex}} = \\frac{${fmt(b0OverA1, 3)}}{s}`
-        : `G(s) = \\frac{${fmt(b0Eff, 3)}}{${a1Tex} ${a0SignTex}} = \\frac{${fmt(b0OverA1, 3)}}{${poleDenomTex}}`
-      : `G(s) = \\frac{${fmt(K, 3)}}{${tauTex} + 1} = \\frac{${fmt(b0OverA1, 3)}}{${poleDenomTex}}`;
-
-  const tfShortTex =
-    inputMode === 'polynomial'
-      ? isIntegrator
-        ? `G(s) = \\frac{${fmt(b0Eff, 3)}}{${a1Tex}}`
-        : `G(s) = \\frac{${fmt(b0Eff, 3)}}{${a1Tex} ${a0SignTex}}`
-      : `G(s) = \\frac{${fmt(K, 3)}}{${tauTex} + 1}`;
+  const activeSignalInfo = SIGNALS.find((s) => s.id === signal)!;
+  const kOverTau = K / safeTau;
+  const oneOverTau = 1 / safeTau;
+  const tfFullTex = `G(s) = \\frac{${fmt(K, 3)}}{${tauTex} + 1} = \\frac{${fmt(kOverTau, 3)}}{s ${
+    oneOverTau >= 0 ? `+ ${fmt(oneOverTau, 3)}` : `- ${fmt(Math.abs(oneOverTau), 3)}`
+  }}`;
+  const tfShortTex = `G(s) = \\frac{${fmt(K, 3)}}{${tauTex} + 1}`;
 
   return (
     <div className="flex-1 flex flex-col gap-4">
@@ -680,7 +490,10 @@ export const FirstOrderModule: React.FC = () => {
               <button
                 key={p.id}
                 type="button"
-                onClick={() => applyPreset(p.K, p.tau)}
+                onClick={() => {
+                  setK(p.K);
+                  setTau(p.tau);
+                }}
                 className="px-2 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0"
               >
                 {p.label}
@@ -713,15 +526,13 @@ export const FirstOrderModule: React.FC = () => {
                 <Tex math={tfShortTex} className="text-xs text-slate-800 dark:text-slate-200" />
                 <span
                   className={`text-xs ${
-                    isIntegrator
-                      ? 'text-amber-700 dark:text-amber-400'
-                      : isStable
+                    isStable
                       ? 'text-emerald-700 dark:text-emerald-400'
                       : 'text-rose-600 dark:text-rose-400'
                   }`}
                 >
-                  {isIntegrator ? 'Integrator · ' : isStable ? 'LHP Stable · ' : 'RHP Unstable · '}
-                  <Tex math={`s_1 = ${poleRe >= 0 && !isIntegrator ? `+${fmtFixed(poleRe, 3)}` : fmtFixed(poleRe, 3)}`} />
+                  {isStable ? 'LHP Stable · ' : 'RHP Unstable · '}
+                  <Tex math={`s_1 = ${isStable ? fmtFixed(poleRe, 3) : `+${fmtFixed(poleRe, 3)}`}`} />
                 </span>
               </div>
 
@@ -730,7 +541,10 @@ export const FirstOrderModule: React.FC = () => {
                   <button
                     key={p.id}
                     type="button"
-                    onClick={() => applyPreset(p.K, p.tau)}
+                    onClick={() => {
+                      setK(p.K);
+                      setTau(p.tau);
+                    }}
                     className="px-2 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
                   >
                     {p.label}
@@ -739,7 +553,8 @@ export const FirstOrderModule: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
-                    applyPreset(1, 1.2);
+                    setK(1);
+                    setTau(1.2);
                     setSignal('step');
                     setTSim(10);
                     setShowRef(true);
@@ -763,142 +578,82 @@ export const FirstOrderModule: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2 border-t border-slate-100 dark:border-slate-800/80">
-              {/* Input Mode Switcher */}
-              <div className="flex items-center gap-0.5 p-0.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
-                <button
-                  type="button"
-                  onClick={() => switchInputMode('canonical')}
-                  className={`px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap ${
-                    inputMode === 'canonical'
-                      ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  <Tex math="K,\tau" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => switchInputMode('polynomial')}
-                  className={`px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap ${
-                    inputMode === 'polynomial'
-                      ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  <Tex math="b_0, a_1, a_0" />
-                </button>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-2 border-t border-slate-100 dark:border-slate-800/80">
+              {/* Gain K */}
+              <div className="flex items-center gap-2">
+                <label htmlFor="fo-fs-k" className="text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                  <Tex math="K" />
+                </label>
+                <input
+                  id="fo-fs-k"
+                  type="number"
+                  step={0.1}
+                  value={K}
+                  onChange={(e) => {
+                    const v = parseFloat(e.target.value);
+                    if (!Number.isNaN(v)) setK(v);
+                  }}
+                  className="w-16 px-1.5 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600"
+                />
+                <input
+                  type="range"
+                  min={-5}
+                  max={10}
+                  step={0.1}
+                  value={Math.max(-5, Math.min(10, K))}
+                  onChange={(e) => setK(parseFloat(e.target.value))}
+                  aria-label="Fullscreen DC Gain K slider"
+                  className="w-24 sm:w-28 lab-slider bg-slate-200 dark:bg-slate-700 cursor-pointer"
+                />
               </div>
 
-              {inputMode === 'canonical' ? (
-                <>
-                  {/* Gain K */}
-                  <div className="flex items-center gap-2">
-                    <label htmlFor="fo-fs-k" className="text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                      <Tex math="K" />
-                    </label>
-                    <NumericInput
-                      id="fo-fs-k"
-                      step={0.1}
-                      value={paramK}
-                      onCommit={(v) => setParamK(v)}
-                      className="w-16 px-1.5 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600"
-                    />
-                    <input
-                      type="range"
-                      min={-5}
-                      max={10}
-                      step={0.1}
-                      value={Math.max(-5, Math.min(10, paramK))}
-                      onChange={(e) => setParamK(parseFloat(e.target.value))}
-                      aria-label="Fullscreen DC Gain K slider"
-                      className="w-20 sm:w-24 lab-slider bg-slate-200 dark:bg-slate-700 cursor-pointer"
-                    />
-                  </div>
+              {/* Time Constant tau */}
+              <div className="flex items-center gap-2">
+                <label htmlFor="fo-fs-tau" className="text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                  <Tex math="\tau\ (\text{s})" />
+                </label>
+                <input
+                  id="fo-fs-tau"
+                  type="number"
+                  step={0.05}
+                  value={tau}
+                  onChange={(e) => {
+                    const v = parseFloat(e.target.value);
+                    if (!Number.isNaN(v)) setTau(v);
+                  }}
+                  className="w-16 px-1.5 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600"
+                />
+                <input
+                  type="range"
+                  min={-5}
+                  max={10}
+                  step={0.05}
+                  value={Math.max(-5, Math.min(10, tau))}
+                  onChange={(e) => setTau(parseFloat(e.target.value))}
+                  aria-label="Fullscreen time constant tau slider"
+                  className="w-24 sm:w-28 lab-slider bg-slate-200 dark:bg-slate-700 cursor-pointer"
+                />
+              </div>
 
-                  {/* Time Constant tau */}
-                  <div className="flex items-center gap-2">
-                    <label htmlFor="fo-fs-tau" className="text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                      <Tex math="\tau\ (\text{s})" />
-                    </label>
-                    <NumericInput
-                      id="fo-fs-tau"
-                      step={0.05}
-                      value={paramTau}
-                      onCommit={(v) => setParamTau(v)}
-                      className="w-16 px-1.5 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600"
-                    />
-                    <input
-                      type="range"
-                      min={-5}
-                      max={10}
-                      step={0.05}
-                      value={Math.max(-5, Math.min(10, paramTau))}
-                      onChange={(e) => setParamTau(parseFloat(e.target.value))}
-                      aria-label="Fullscreen time constant tau slider"
-                      className="w-20 sm:w-24 lab-slider bg-slate-200 dark:bg-slate-700 cursor-pointer"
-                    />
-                  </div>
-
-                  {/* Pole s1 */}
-                  <div className="flex items-center gap-2">
-                    <label htmlFor="fo-fs-pole" className="text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                      <Tex math="s_1" />
-                    </label>
-                    <NumericInput
-                      id="fo-fs-pole"
-                      step={0.1}
-                      decimals={3}
-                      value={poleRe}
-                      onCommit={(p) => {
-                        if (Math.abs(p) >= 0.02) {
-                          setParamTau(Number((-1 / p).toFixed(4)));
-                        }
-                      }}
-                      className="w-16 px-1.5 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600"
-                    />
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="flex items-center gap-1.5">
-                    <label htmlFor="fo-fs-b0" className="text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                      <Tex math="b_0" />
-                    </label>
-                    <NumericInput
-                      id="fo-fs-b0"
-                      step={0.1}
-                      value={b0}
-                      onCommit={(v) => setB0(v)}
-                      className="w-16 px-1.5 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600"
-                    />
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <label htmlFor="fo-fs-a1" className="text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                      <Tex math="a_1" />
-                    </label>
-                    <NumericInput
-                      id="fo-fs-a1"
-                      step={0.1}
-                      value={a1}
-                      onCommit={(v) => setA1(Math.abs(v) < 0.02 ? (v >= 0 ? 0.02 : -0.02) : v)}
-                      className="w-16 px-1.5 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600"
-                    />
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <label htmlFor="fo-fs-a0" className="text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                      <Tex math="a_0" />
-                    </label>
-                    <NumericInput
-                      id="fo-fs-a0"
-                      step={0.1}
-                      value={a0}
-                      onCommit={(v) => setA0(v)}
-                      className="w-16 px-1.5 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600"
-                    />
-                  </div>
-                </>
-              )}
+              {/* Pole s1 */}
+              <div className="flex items-center gap-2">
+                <label htmlFor="fo-fs-pole" className="text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                  <Tex math="s_1" />
+                </label>
+                <input
+                  id="fo-fs-pole"
+                  type="number"
+                  step={0.1}
+                  value={Number(poleRe.toFixed(3))}
+                  onChange={(e) => {
+                    const p = parseFloat(e.target.value);
+                    if (!Number.isNaN(p) && Math.abs(p) >= 0.02) {
+                      setTau(Number((-1 / p).toFixed(4)));
+                    }
+                  }}
+                  className="w-16 px-1.5 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600"
+                />
+              </div>
 
               {/* Test Signals */}
               <div className="flex items-center gap-1 p-0.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
@@ -926,13 +681,17 @@ export const FirstOrderModule: React.FC = () => {
                 <label htmlFor="fo-fs-tsim" className="text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
                   <Tex math="T_{\text{sim}}\ (\text{s})" />
                 </label>
-                <NumericInput
+                <input
                   id="fo-fs-tsim"
+                  type="number"
                   min={0.5}
                   max={60}
                   step={0.5}
                   value={tSim}
-                  onCommit={(v) => setTSim(v)}
+                  onChange={(e) => {
+                    const v = parseFloat(e.target.value);
+                    if (!Number.isNaN(v)) setTSim(Math.max(0.5, Math.min(60, v)));
+                  }}
                   className="w-16 px-1.5 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600"
                 />
                 <input
@@ -1371,7 +1130,8 @@ export const FirstOrderModule: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                applyPreset(1, 1.2);
+                setK(1);
+                setTau(1.2);
                 setSignal('step');
                 setTSim(10);
                 setShowRef(true);
@@ -1387,174 +1147,91 @@ export const FirstOrderModule: React.FC = () => {
           </div>
 
             <div className="p-4 space-y-4">
-              {/* Parameter Input Mode Switcher */}
+              {/* DC Gain K */}
               <div className="space-y-1.5">
-                <span className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Parameter Form
-                </span>
-                <div className="grid grid-cols-2 gap-1 p-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
-                  <button
-                    type="button"
-                    onClick={() => switchInputMode('canonical')}
-                    className={`px-2 py-1.5 text-xs font-medium rounded transition-colors text-center ${
-                      inputMode === 'canonical'
-                        ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    Canonical (<Tex math="K, \tau" />)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => switchInputMode('polynomial')}
-                    className={`px-2 py-1.5 text-xs font-medium rounded transition-colors text-center ${
-                      inputMode === 'polynomial'
-                        ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    Direct (<Tex math="b_0, a_1, a_0" />)
-                  </button>
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="fo-k" className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    DC Gain <Tex math="K" />
+                  </label>
+                  <input
+                    id="fo-k"
+                    type="number"
+                    step={0.1}
+                    value={K}
+                    onChange={(e) => {
+                      const v = parseFloat(e.target.value);
+                      if (!Number.isNaN(v)) setK(v);
+                    }}
+                    className="w-24 px-2 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600 dark:focus:border-sky-400"
+                  />
                 </div>
+                <input
+                  type="range"
+                  min={-5}
+                  max={10}
+                  step={0.1}
+                  value={Math.max(-5, Math.min(10, K))}
+                  onChange={(e) => setK(parseFloat(e.target.value))}
+                  aria-label="DC Gain K slider"
+                  className="w-full lab-slider bg-slate-200 dark:bg-slate-700 cursor-pointer"
+                />
               </div>
 
-              {inputMode === 'canonical' ? (
-                <>
-                  {/* DC Gain K */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <label htmlFor="fo-k" className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                        DC Gain <Tex math="K" />
-                      </label>
-                      <NumericInput
-                        id="fo-k"
-                        step={0.1}
-                        value={paramK}
-                        onCommit={(v) => setParamK(v)}
-                        className="w-24 px-2 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600 dark:focus:border-sky-400"
-                      />
-                    </div>
-                    <input
-                      type="range"
-                      min={-5}
-                      max={10}
-                      step={0.1}
-                      value={Math.max(-5, Math.min(10, paramK))}
-                      onChange={(e) => setParamK(parseFloat(e.target.value))}
-                      aria-label="DC Gain K slider"
-                      className="w-full lab-slider bg-slate-200 dark:bg-slate-700 cursor-pointer"
-                    />
-                  </div>
-
-                  {/* Time Constant tau */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <label htmlFor="fo-tau" className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                        Time Constant <Tex math="\tau\ (\text{s})" />
-                      </label>
-                      <NumericInput
-                        id="fo-tau"
-                        step={0.05}
-                        value={paramTau}
-                        onCommit={(v) => setParamTau(v)}
-                        className="w-24 px-2 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600 dark:focus:border-sky-400"
-                      />
-                    </div>
-                    <input
-                      type="range"
-                      min={-5}
-                      max={10}
-                      step={0.05}
-                      value={Math.max(-5, Math.min(10, paramTau))}
-                      onChange={(e) => setParamTau(parseFloat(e.target.value))}
-                      aria-label="Time constant tau slider"
-                      className="w-full lab-slider bg-slate-200 dark:bg-slate-700 cursor-pointer"
-                    />
-                  </div>
-
-                  {/* Direct Pole s1 input synced with tau */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <label htmlFor="fo-pole" className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                        Pole <Tex math="s_1 = -1/\tau\ (\text{rad/s})" />
-                      </label>
-                      <NumericInput
-                        id="fo-pole"
-                        step={0.1}
-                        decimals={3}
-                        value={poleRe}
-                        onCommit={(p) => {
-                          if (Math.abs(p) >= 0.02) {
-                            setParamTau(Number((-1 / p).toFixed(4)));
-                          }
-                        }}
-                        className="w-24 px-2 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600 dark:focus:border-sky-400"
-                      />
-                    </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {isStable ? 'LHP Stable · ' : 'RHP Unstable · '}
-                      <Tex math={`\\sigma = ${isStable ? fmt(poleRe, 3) : `+${fmt(poleRe, 3)}`}`} />
-                    </p>
-                  </div>
-                </>
-              ) : (
-                <div className="space-y-3">
-                  <div className="px-2.5 py-2 rounded border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-900/60 text-xs text-center text-slate-700 dark:text-slate-200">
-                    <Tex math="G(s) = \frac{b_0}{a_1 s + a_0}" />
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    <label htmlFor="fo-b0" className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                      Numerator <Tex math="b_0" />
-                    </label>
-                    <NumericInput
-                      id="fo-b0"
-                      step={0.1}
-                      value={b0}
-                      onCommit={(v) => setB0(v)}
-                      className="w-28 px-2 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600 dark:focus:border-sky-400"
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    <label htmlFor="fo-a1" className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                      Coeff <Tex math="a_1\ (s^1)" />
-                    </label>
-                    <NumericInput
-                      id="fo-a1"
-                      step={0.1}
-                      value={a1}
-                      onCommit={(v) => setA1(Math.abs(v) < 0.02 ? (v >= 0 ? 0.02 : -0.02) : v)}
-                      className="w-28 px-2 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600 dark:focus:border-sky-400"
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    <label htmlFor="fo-a0" className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                      Coeff <Tex math="a_0\ (s^0)" />
-                    </label>
-                    <NumericInput
-                      id="fo-a0"
-                      step={0.1}
-                      value={a0}
-                      onCommit={(v) => setA0(v)}
-                      className="w-28 px-2 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600 dark:focus:border-sky-400"
-                    />
-                  </div>
-
-                  <div className="pt-1 text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-100 dark:border-slate-800/80">
-                    {isIntegrator ? (
-                      <Tex math={`\\text{Integrator} \\cdot s_1 = 0`} />
-                    ) : (
-                      <>
-                        <Tex math={`K = ${fmt(K, 3)}`} />
-                        <Tex math={`\\tau = ${fmt(safeTau, 3)}\\,\\text{s}`} />
-                        <Tex math={`s_1 = ${fmt(poleRe, 3)}`} />
-                      </>
-                    )}
-                  </div>
+              {/* Time Constant tau */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="fo-tau" className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Time Constant <Tex math="\tau\ (\text{s})" />
+                  </label>
+                  <input
+                    id="fo-tau"
+                    type="number"
+                    step={0.05}
+                    value={tau}
+                    onChange={(e) => {
+                      const v = parseFloat(e.target.value);
+                      if (!Number.isNaN(v)) setTau(v);
+                    }}
+                    className="w-24 px-2 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600 dark:focus:border-sky-400"
+                  />
                 </div>
-              )}
+                <input
+                  type="range"
+                  min={-5}
+                  max={10}
+                  step={0.05}
+                  value={Math.max(-5, Math.min(10, tau))}
+                  onChange={(e) => setTau(parseFloat(e.target.value))}
+                  aria-label="Time constant tau slider"
+                  className="w-full lab-slider bg-slate-200 dark:bg-slate-700 cursor-pointer"
+                />
+              </div>
+
+              {/* Direct Pole s1 input synced with tau */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="fo-pole" className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Pole <Tex math="s_1 = -1/\tau\ (\text{rad/s})" />
+                  </label>
+                  <input
+                    id="fo-pole"
+                    type="number"
+                    step={0.1}
+                    value={Number(poleRe.toFixed(3))}
+                    onChange={(e) => {
+                      const p = parseFloat(e.target.value);
+                      if (!Number.isNaN(p) && Math.abs(p) >= 0.02) {
+                        setTau(Number((-1 / p).toFixed(4)));
+                      }
+                    }}
+                    className="w-24 px-2 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600 dark:focus:border-sky-400"
+                  />
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {isStable ? 'LHP Stable · ' : 'RHP Unstable · '}
+                  <Tex math={`\\sigma = ${isStable ? fmt(poleRe, 3) : `+${fmt(poleRe, 3)}`}`} />
+                </p>
+              </div>
             </div>
 
             {/* Standard Test Inputs */}
@@ -1592,13 +1269,17 @@ export const FirstOrderModule: React.FC = () => {
                   <label htmlFor="fo-tsim" className="text-xs font-medium text-slate-700 dark:text-slate-300">
                     Time Window <Tex math="T_{\text{sim}}\ (\text{s})" />
                   </label>
-                  <NumericInput
+                  <input
                     id="fo-tsim"
+                    type="number"
                     min={0.5}
                     max={60}
                     step={0.5}
                     value={tSim}
-                    onCommit={(v) => setTSim(v)}
+                    onChange={(e) => {
+                      const v = parseFloat(e.target.value);
+                      if (!Number.isNaN(v)) setTSim(Math.max(0.5, Math.min(60, v)));
+                    }}
                     className="w-24 px-2 py-1 text-right text-xs font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-600 dark:focus:border-sky-400"
                   />
                 </div>
@@ -2065,19 +1746,11 @@ export const FirstOrderModule: React.FC = () => {
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-slate-200 dark:bg-slate-800">
                   <div className="p-3.5 bg-white dark:bg-[#111827]">
                     <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Stability</div>
-                    <div
-                      className={`mt-1 text-sm font-semibold ${
-                        isIntegrator
-                          ? 'text-amber-700 dark:text-amber-400'
-                          : isStable
-                          ? 'text-emerald-700 dark:text-emerald-400'
-                          : 'text-rose-700 dark:text-rose-400'
-                      }`}
-                    >
-                      {isIntegrator ? '▲ Marginally Stable' : isStable ? '● Stable (LHP)' : '✖ Unstable (RHP)'}
+                    <div className={`mt-1 text-sm font-semibold ${isStable ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>
+                      {isStable ? '● Stable (LHP)' : '✖ Unstable (RHP)'}
                     </div>
                     <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                      {isIntegrator ? 'Integrator pole at origin' : 'Real pole · No oscillation'}
+                      Real pole · No oscillation
                     </div>
                   </div>
 
