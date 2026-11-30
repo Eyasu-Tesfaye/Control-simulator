@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import katex from 'katex';
-import { Maximize2, Minimize2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
+import { BookOpen, Maximize2, Minimize2, Pause, Play, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
 
 type TestSignal = 'impulse' | 'step' | 'ramp' | 'parabolic';
+type SimRunState = 'ready' | 'running' | 'paused' | 'completed';
 
 interface DataPoint {
   t: number;
@@ -107,6 +108,474 @@ function evalFirstOrderOutput(K: number, tau: number, signal: TestSignal, t: num
   }
 }
 
+interface FirstOrderDocsModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+const FirstOrderDocsModal: React.FC<FirstOrderDocsModalProps> = ({ isOpen, onClose }) => {
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [isOpen, onClose]);
+
+  if (!isOpen) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-[1px]"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="fo-docs-title"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-3xl max-h-[85vh] overflow-y-auto bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="sticky top-0 z-10 bg-white dark:bg-[#111827] px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
+          <div>
+            <h2 id="fo-docs-title" className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
+              First-Order System Lab — Derivations &amp; Mathematical Reference
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Differential Equations, Transfer Functions, Laplace Transforms, Closed-Form Responses &amp; Metrics
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close documentation"
+            className="p-2 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-6 space-y-6 text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+          <section className="space-y-2">
+            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+              1. Governing Differential Equation &amp; Canonical Transfer Function
+            </h3>
+            <p>
+              A linear time-invariant (LTI) first-order system is described by a single first-order ordinary differential equation relating output <Tex math="y(t)" /> to input <Tex math="r(t)" />:
+            </p>
+            <div className="p-3 rounded-md bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 overflow-x-auto">
+              <Tex block math="a_1 \frac{dy(t)}{dt} + a_0 y(t) = b_0 r(t)" />
+            </div>
+            <p>
+              Dividing both sides by <Tex math="a_0" /> (assuming <Tex math="a_0 \neq 0" />) defines the fundamental parameters: the time constant <Tex math="\tau = a_1/a_0" /> and steady-state DC gain <Tex math="K = b_0/a_0" />:
+            </p>
+            <div className="p-3 rounded-md bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 overflow-x-auto">
+              <Tex block math="\tau \frac{dy(t)}{dt} + y(t) = K r(t)" />
+            </div>
+            <p>
+              Taking the Laplace transform with zero initial conditions (<Tex math="y(0) = 0" />) yields <Tex math="(\tau s + 1)Y(s) = K R(s)" />, giving the canonical transfer function:
+            </p>
+            <div className="p-3 rounded-md bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 overflow-x-auto">
+              <Tex block math="G(s) = \frac{Y(s)}{R(s)} = \frac{K}{\tau s + 1} = \frac{K/\tau}{s + 1/\tau}" />
+            </div>
+            <p>
+              The system possesses a single real pole located at <Tex math="s_1 = -1/\tau" />. If <Tex math="\tau > 0" />, <Tex math="s_1 < 0" /> lies in the open left-half <Tex math="s" />-plane (LHP), ensuring bounded-input bounded-output (BIBO) asymptotic stability. If <Tex math="\tau < 0" />, the pole is in the right-half plane (RHP), causing unbounded exponential divergence.
+            </p>
+          </section>
+
+          <section className="space-y-2">
+            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+              2. Analytical Closed-Form Responses
+            </h3>
+            <div className="space-y-3">
+              <div>
+                <p className="font-medium text-slate-900 dark:text-slate-100">
+                  Unit Impulse Input: <Tex math="r(t) = \delta(t) \implies R(s) = 1" />
+                </p>
+                <div className="p-2.5 rounded bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 overflow-x-auto mt-1">
+                  <Tex block math="Y(s) = \frac{K/\tau}{s + 1/\tau} \implies y(t) = \frac{K}{\tau} e^{-t/\tau} u(t)" />
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Starts at <Tex math="y(0^+) = K/\tau" /> and decays exponentially toward <Tex math="0" /> as <Tex math="t \to \infty" />.
+                </p>
+              </div>
+
+              <div>
+                <p className="font-medium text-slate-900 dark:text-slate-100">
+                  Unit Step Input: <Tex math="r(t) = u(t) \implies R(s) = \frac{1}{s}" />
+                </p>
+                <div className="p-2.5 rounded bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 overflow-x-auto mt-1">
+                  <Tex block math="Y(s) = \frac{K}{s(\tau s + 1)} = \frac{K}{s} - \frac{K}{s + 1/\tau} \implies y(t) = K(1 - e^{-t/\tau}) u(t)" />
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Monotonically rises from <Tex math="0" /> to steady-state value <Tex math="y_{ss} = K" /> with zero overshoot (<Tex math="M_p = 0\%" />).
+                </p>
+              </div>
+
+              <div>
+                <p className="font-medium text-slate-900 dark:text-slate-100">
+                  Unit Ramp Input: <Tex math="r(t) = t\,u(t) \implies R(s) = \frac{1}{s^2}" />
+                </p>
+                <div className="p-2.5 rounded bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 overflow-x-auto mt-1">
+                  <Tex block math="Y(s) = \frac{K}{s^2(\tau s + 1)} \implies y(t) = K\left[t - \tau(1 - e^{-t/\tau})\right] u(t)" />
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  For <Tex math="K = 1" />, as <Tex math="t \gg \tau" />, <Tex math="y(t) \to t - \tau" />, exhibiting a finite steady-state velocity tracking lag of <Tex math="e_{ss} = \tau" />.
+                </p>
+              </div>
+
+              <div>
+                <p className="font-medium text-slate-900 dark:text-slate-100">
+                  Unit Parabolic Input: <Tex math="r(t) = \frac{1}{2}t^2 u(t) \implies R(s) = \frac{1}{s^3}" />
+                </p>
+                <div className="p-2.5 rounded bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 overflow-x-auto mt-1">
+                  <Tex block math="y(t) = K\left[\frac{1}{2}t^2 - \tau t + \tau^2(1 - e^{-t/\tau})\right] u(t)" />
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Because a Type 0 system has no open-loop pole at <Tex math="s = 0" />, the steady-state acceleration error <Tex math="e(t) = r(t) - y(t)" /> grows infinitely over time.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          <section className="space-y-2">
+            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+              3. Derivation of Transient Response Specifications
+            </h3>
+            <p>
+              For a stable first-order step response <Tex math="y(t) = K(1 - e^{-t/\tau})" />:
+            </p>
+            <ul className="list-disc pl-5 space-y-2 text-xs sm:text-sm">
+              <li>
+                <strong>Delay Time (<Tex math="t_d" />):</strong> Time required for the response to reach <Tex math="50\%" /> of its final steady-state value:
+                <div className="p-1.5 rounded bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 mt-1">
+                  <Tex block math="1 - e^{-t_d/\tau} = 0.5 \implies e^{-t_d/\tau} = 0.5 \implies t_d = \tau \ln(2) \approx 0.693\,\tau" />
+                </div>
+              </li>
+              <li>
+                <strong>Rise Time (<Tex math="t_r" />, 10% to 90%):</strong>
+                <div className="p-1.5 rounded bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 mt-1">
+                  <Tex block math="t_{10\%} = -\tau\ln(0.9) \approx 0.105\,\tau, \quad t_{90\%} = -\tau\ln(0.1) \approx 2.303\,\tau \implies t_r = \tau\ln(9) \approx 2.197\,\tau" />
+                </div>
+              </li>
+              <li>
+                <strong>Peak Time (<Tex math="t_p" />) &amp; Maximum Overshoot (<Tex math="M_p" />):</strong>
+                Because <Tex math="\dot{y}(t) = \frac{K}{\tau} e^{-t/\tau} > 0" /> for all finite <Tex math="t \ge 0" />, the step response is strictly monotonic. There is no local maximum or overshoot:
+                <div className="p-1.5 rounded bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 mt-1">
+                  <Tex block math="M_p = 0\%, \quad t_p = \text{None (monotonic approach)}" />
+                </div>
+              </li>
+              <li>
+                <strong>Settling Time (<Tex math="t_s" />):</strong> Time required to enter and permanently stay within an error tolerance fraction <Tex math="\epsilon" /> (e.g. 2% or 5%) of <Tex math="K" />:
+                <div className="p-1.5 rounded bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 mt-1">
+                  <Tex block math="|y(t) - K| \le \epsilon K \implies e^{-t_s/\tau} = \epsilon \implies t_s = -\tau\ln(\epsilon)" />
+                </div>
+                For 2% (<Tex math="\epsilon = 0.02" />): <Tex math="t_s \approx -\tau\ln(0.02) \approx 3.912\,\tau \approx 4\,\tau" />. For 5% (<Tex math="\epsilon = 0.05" />): <Tex math="t_s \approx 2.996\,\tau \approx 3\,\tau" />.
+              </li>
+            </ul>
+          </section>
+
+          <section className="space-y-2">
+            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+              4. Physical Analogous System: Liquid Storage Tank
+            </h3>
+            <p>
+              Consider a vertical cylindrical liquid tank of uniform cross-sectional area <Tex math="A" /> with inlet volumetric flow rate <Tex math="q_{in}(t) = r(t)" /> and an outlet flow resistance <Tex math="R" /> where outflow obeys linear laminar discharge <Tex math="q_{out}(t) = h(t)/R" />:
+            </p>
+            <div className="p-3 rounded-md bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 overflow-x-auto">
+              <Tex block math="A \frac{dh(t)}{dt} = q_{in}(t) - q_{out}(t) = q_{in}(t) - \frac{h(t)}{R} \implies AR \frac{dh(t)}{dt} + h(t) = R\,q_{in}(t)" />
+            </div>
+            <p>
+              Comparing this to standard first-order form reveals:
+            </p>
+            <div className="p-3 rounded-md bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 overflow-x-auto">
+              <Tex block math="\tau = AR, \quad K = R, \quad \text{Fluid Height } h(t) = y(t), \quad \text{Inflow } q_{in}(t) = r(t)" />
+            </div>
+            <p>
+              When a step increase in inflow <Tex math="q_{in}" /> occurs, the water level <Tex math="h(t)" /> rises asymptotically until hydrostatic head creates an outflow <Tex math="q_{out} = h/R" /> that balances inflow at steady-state height <Tex math="h_{ss} = R\,q_{in} = K" />.
+            </p>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+interface FirstOrderPhysicalTankProps {
+  K: number;
+  safeTau: number;
+  signal: TestSignal;
+  tSim: number;
+  simState: SimRunState;
+  playbackT: number;
+  hoverT: number | null;
+  isStable: boolean;
+  fullscreen?: boolean;
+}
+
+const FirstOrderPhysicalTank: React.FC<FirstOrderPhysicalTankProps> = ({
+  K,
+  safeTau,
+  signal,
+  tSim,
+  simState,
+  playbackT,
+  hoverT,
+  isStable,
+  fullscreen = false,
+}) => {
+  const activeT =
+    hoverT !== null
+      ? hoverT
+      : simState === 'running' || simState === 'paused' || simState === 'completed'
+      ? playbackT
+      : tSim;
+
+  const syncBadge =
+    hoverT !== null
+      ? 'Hover Probe'
+      : simState === 'running'
+      ? 'Playing'
+      : simState === 'paused'
+      ? 'Paused'
+      : simState === 'completed'
+      ? 'Completed'
+      : 'Synced with Graph';
+
+  const yVal = useMemo(() => {
+    return evalFirstOrderOutput(K, safeTau, signal, activeT);
+  }, [K, safeTau, signal, activeT]);
+
+  const rVal = useMemo(() => {
+    return evalReference(signal, activeT);
+  }, [signal, activeT]);
+
+  const maxScaleVal = Math.max(1.5, Math.abs(K) * 1.25, Math.abs(rVal) * 1.1);
+  const clampedY = Math.max(0, Math.min(maxScaleVal, yVal));
+  const liquidHeightPx = Math.max(6, Math.min(140, (clampedY / maxScaleVal) * 140));
+  const targetLevelPx = Math.max(6, Math.min(140, (Math.max(0, Math.min(maxScaleVal, rVal)) / maxScaleVal) * 140));
+
+  const qOut = isStable && K > 0 ? clampedY / K : (clampedY > 0 ? clampedY : 0);
+  const hydCapacitance = Math.abs(safeTau / (K || 1));
+  const flowResistance = Math.abs(K);
+
+  return (
+    <section
+      className={`${
+        fullscreen ? 'lg:col-span-5 min-h-[360px] lg:min-h-0 h-full' : ''
+      } bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden flex flex-col`}
+    >
+      <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-2">
+          <div
+            className={`w-2.5 h-2.5 rounded-full ${
+              simState === 'running'
+                ? 'bg-cyan-500 animate-pulse'
+                : hoverT !== null
+                ? 'bg-sky-500'
+                : 'bg-slate-400'
+            }`}
+          />
+          <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+            Physical Analogous System: Liquid Storage Tank
+          </h2>
+          {!fullscreen && (
+            <span className="hidden sm:inline-block text-xs text-slate-500 dark:text-slate-400">
+              (<Tex math="AR \dot{h} + h = R\,q_{\text{in}}" />)
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 font-mono text-xs text-slate-600 dark:text-slate-300 shrink-0">
+          <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[11px] font-sans font-medium text-slate-600 dark:text-slate-300">
+            {syncBadge}
+          </span>
+          <span className="tabular-nums font-semibold text-cyan-700 dark:text-cyan-400">
+            <Tex math={`t = ${fmtFixed(activeT, 2)}\\,\\text{s}`} />
+          </span>
+        </div>
+      </div>
+
+      <div
+        className={
+          fullscreen
+            ? 'flex-1 min-h-0 p-3 flex flex-col gap-3'
+            : 'p-4 grid grid-cols-1 md:grid-cols-12 gap-4 items-center'
+        }
+      >
+        <div
+          className={
+            fullscreen
+              ? 'flex-1 min-h-0 flex justify-center items-center bg-slate-50/60 dark:bg-[#0B0E17]/60 rounded-lg p-3 border border-slate-200/80 dark:border-slate-800/80'
+              : 'md:col-span-7 flex justify-center items-center bg-slate-50/60 dark:bg-[#0B0E17]/60 rounded-lg p-3 border border-slate-200/80 dark:border-slate-800/80'
+          }
+        >
+          <svg
+            viewBox="0 0 380 200"
+            preserveAspectRatio="xMidYMid meet"
+            className={`${
+              fullscreen ? 'w-full h-full max-h-full' : 'w-full max-w-[420px] h-auto'
+            } select-none overflow-visible`}
+          >
+            <defs>
+              <linearGradient id="tankFluidGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.85" />
+                <stop offset="100%" stopColor="#0284c7" stopOpacity="0.95" />
+              </linearGradient>
+              <linearGradient id="pipeGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stopColor="#94a3b8" />
+                <stop offset="100%" stopColor="#64748b" />
+              </linearGradient>
+            </defs>
+
+            <path d="M 30 20 L 100 20 L 100 38" fill="none" stroke="url(#pipeGrad)" strokeWidth="12" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M 30 20 L 100 20 L 100 38" fill="none" className="stroke-slate-700 dark:stroke-slate-300" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" />
+
+            <text x="25" y="12" className="fill-amber-600 dark:fill-amber-400 font-mono text-[10px] font-semibold">
+              q_in(t) = r(t)
+            </text>
+
+            {rVal > 0.01 && (
+              <g>
+                <line x1="100" y1="38" x2="100" y2={180 - liquidHeightPx} stroke="#38bdf8" strokeWidth="5" strokeDasharray="6 3" strokeLinecap="round" opacity="0.9" />
+                <circle cx="100" cy={180 - liquidHeightPx} r="3" fill="#0284c7" opacity="0.75" />
+              </g>
+            )}
+
+            <rect
+              x="72"
+              y={180 - liquidHeightPx}
+              width="136"
+              height={liquidHeightPx}
+              rx="4"
+              fill="url(#tankFluidGrad)"
+            />
+
+            <path
+              d={`M 72 ${180 - liquidHeightPx} Q 106 ${180 - liquidHeightPx - 3} 140 ${180 - liquidHeightPx} T 208 ${180 - liquidHeightPx}`}
+              fill="none"
+              stroke="#e0f2fe"
+              strokeWidth="2"
+              opacity="0.9"
+            />
+
+            {signal !== 'impulse' && (
+              <g>
+                <line
+                  x1="70"
+                  y1={180 - targetLevelPx}
+                  x2="210"
+                  y2={180 - targetLevelPx}
+                  strokeDasharray="4 3"
+                  className="stroke-amber-500"
+                  strokeWidth="1.5"
+                />
+                <text x="214" y={180 - targetLevelPx + 3} className="fill-amber-600 dark:fill-amber-400 font-mono text-[9px]">
+                  Target r(t)
+                </text>
+              </g>
+            )}
+
+            <rect
+              x="70"
+              y="30"
+              width="140"
+              height="150"
+              rx="6"
+              fill="none"
+              className="stroke-slate-400 dark:stroke-slate-600"
+              strokeWidth="3"
+            />
+            <rect
+              x="66"
+              y="26"
+              width="148"
+              height="6"
+              rx="2"
+              fill="#94a3b8"
+              className="stroke-slate-500"
+              strokeWidth="1"
+            />
+
+            {[0, 0.25, 0.5, 0.75, 1.0].map((frac, idx) => {
+              const tickY = 180 - frac * 140;
+              return (
+                <g key={idx}>
+                  <line x1="70" y1={tickY} x2="78" y2={tickY} stroke="#64748b" strokeWidth="1" />
+                  <text x="64" y={tickY + 3} textAnchor="end" className="fill-slate-500 font-mono text-[8px]">
+                    {Math.round(frac * 100)}%
+                  </text>
+                </g>
+              );
+            })}
+
+            <path d="M 210 166 L 270 166 L 270 188" fill="none" stroke="url(#pipeGrad)" strokeWidth="10" strokeLinecap="round" strokeLinejoin="round" />
+            <circle cx="240" cy="166" r="6" fill="#475569" stroke="#cbd5e1" strokeWidth="1.5" />
+            <text x="275" y="186" className="fill-cyan-700 dark:fill-cyan-400 font-mono text-[9px] font-semibold">
+              q_out = h/R
+            </text>
+
+            {clampedY > 0.01 && (
+              <g>
+                <line x1="270" y1="188" x2="270" y2="202" stroke="#38bdf8" strokeWidth="4" strokeLinecap="round" opacity="0.8" />
+                <circle cx="270" cy="204" r="2" fill="#0284c7" />
+              </g>
+            )}
+
+            <circle cx="140" cy={180 - liquidHeightPx} r="4" fill="#38bdf8" stroke="#ffffff" strokeWidth="1.5" />
+            <rect x="110" y={180 - liquidHeightPx - 20} width="60" height="15" rx="3" fill="#0f172a" fillOpacity="0.85" />
+            <text x="140" y={180 - liquidHeightPx - 9} textAnchor="middle" fill="#ffffff" className="font-mono text-[9px] font-medium">
+              h = {fmtFixed(yVal, 2)}m
+            </text>
+          </svg>
+        </div>
+
+        {!fullscreen && (
+        <div className="md:col-span-5 space-y-2.5 text-xs">
+          <div className="p-2.5 rounded-md bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 space-y-1">
+            <div className="font-semibold text-slate-800 dark:text-slate-200 flex items-center justify-between">
+              <span>Hydraulic Analogy</span>
+              <span className="text-[10px] font-mono text-cyan-600 dark:text-cyan-400">1st-Order Lag</span>
+            </div>
+            <p className="text-slate-600 dark:text-slate-400 text-[11px] leading-relaxed">
+              Tank cross-section <Tex math={`A = \\frac{\\tau}{R} = ${fmtFixed(hydCapacitance, 2)}\\,\\text{m}^2`} /> stores fluid volume, while outlet resistance <Tex math={`R = K = ${fmtFixed(flowResistance, 2)}\\,\\text{s/m}^2`} /> governs drainage.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 text-[11px]">
+            <div className="p-2 rounded bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+              <span className="text-slate-500 dark:text-slate-400">Inflow <Tex math="q_{\text{in}}(t)" /></span>
+              <div className="font-mono font-semibold text-amber-700 dark:text-amber-400 mt-0.5">
+                {fmtFixed(rVal, 3)} m³/s
+              </div>
+            </div>
+            <div className="p-2 rounded bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+              <span className="text-slate-500 dark:text-slate-400">Outflow <Tex math="q_{\text{out}}(t)" /></span>
+              <div className="font-mono font-semibold text-cyan-700 dark:text-cyan-400 mt-0.5">
+                {fmtFixed(qOut, 3)} m³/s
+              </div>
+            </div>
+            <div className="p-2 rounded bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+              <span className="text-slate-500 dark:text-slate-400">Water Level <Tex math="h(t)" /></span>
+              <div className="font-mono font-semibold text-sky-700 dark:text-sky-400 mt-0.5">
+                {fmtFixed(yVal, 3)} m
+              </div>
+            </div>
+            <div className="p-2 rounded bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+              <span className="text-slate-500 dark:text-slate-400">Net Flow <Tex math="\dot{V}" /></span>
+              <div className="font-mono font-semibold text-slate-700 dark:text-slate-300 mt-0.5">
+                {fmtFixed(rVal - qOut, 3)} m³/s
+              </div>
+            </div>
+          </div>
+        </div>
+        )}
+      </div>
+    </section>
+  );
+};
+
 export const FirstOrderModule: React.FC = () => {
   const [K, setK] = useState<number>(1);
   const [tau, setTau] = useState<number>(1.2);
@@ -118,12 +587,17 @@ export const FirstOrderModule: React.FC = () => {
   const [sZoom, setSZoom] = useState<number>(1);
   const [poleHovered, setPoleHovered] = useState<boolean>(false);
   const [hoverT, setHoverT] = useState<number | null>(null);
+  const [simState, setSimState] = useState<SimRunState>('ready');
+  const [playbackT, setPlaybackT] = useState<number>(0);
+  const playbackTRef = useRef<number>(0);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [fsLeftView, setFsLeftView] = useState<'splane' | 'physical'>('splane');
+  const [isDocsOpen, setIsDocsOpen] = useState<boolean>(false);
 
   useEffect(() => {
     if (!isFullscreen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsFullscreen(false);
+      if (e.key === 'Escape' && !isDocsOpen) setIsFullscreen(false);
     };
     window.addEventListener('keydown', onKeyDown);
     const prevOverflow = document.body.style.overflow;
@@ -132,7 +606,53 @@ export const FirstOrderModule: React.FC = () => {
       window.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = prevOverflow;
     };
-  }, [isFullscreen]);
+  }, [isFullscreen, isDocsOpen]);
+
+  // Continuous smooth animation loop when simState === 'running'
+  useEffect(() => {
+    if (simState !== 'running') return;
+    let rafId = 0;
+    let lastTime = performance.now();
+    const rate = tSim > 12 ? tSim / 12 : 1;
+
+    const tick = (now: number) => {
+      const dtReal = Math.min(0.1, Math.max(0, (now - lastTime) / 1000));
+      lastTime = now;
+      const next = playbackTRef.current + dtReal * rate;
+      if (next >= tSim) {
+        playbackTRef.current = tSim;
+        setPlaybackT(tSim);
+        setSimState('completed');
+        return;
+      }
+      playbackTRef.current = next;
+      setPlaybackT(next);
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [simState, tSim]);
+
+  const handleRun = () => {
+    playbackTRef.current = 0;
+    setPlaybackT(0);
+    setSimState('running');
+  };
+
+  const handlePause = () => {
+    if (simState === 'running') setSimState('paused');
+  };
+
+  const handleResume = () => {
+    if (simState === 'paused') setSimState('running');
+  };
+
+  const handleResetSim = () => {
+    playbackTRef.current = 0;
+    setPlaybackT(0);
+    setSimState('ready');
+  };
 
   const safeTau = Math.abs(tau) < 0.02 ? (tau >= 0 ? 0.02 : -0.02) : tau;
   const poleRe = -1 / safeTau;
@@ -397,12 +917,30 @@ export const FirstOrderModule: React.FC = () => {
   const txTicks = useMemo(() => niceTicks(tBounds.tMin, tBounds.tMax, 6), [tBounds]);
   const tyTicks = useMemo(() => niceTicks(tBounds.yMin, tBounds.yMax, 5), [tBounds]);
 
+  const visiblePoints = useMemo(() => {
+    const full = simData.points;
+    if (simState !== 'running' && simState !== 'paused') {
+      return full;
+    }
+    const tCap = Math.max(0, Math.min(tSim, playbackT));
+    const sliced = full.filter((pt) => pt.t <= tCap);
+    let yTip = evalFirstOrderOutput(K, safeTau, signal, tCap);
+    if (!Number.isFinite(yTip) || Math.abs(yTip) > 1e5) {
+      yTip = Math.sign(yTip || 1) * 1e5;
+    }
+    const rTip = evalReference(signal, tCap);
+    if (sliced.length === 0 || tCap > sliced[sliced.length - 1].t) {
+      return [...sliced, { t: tCap, y: yTip, r: rTip, e: rTip - yTip }];
+    }
+    return sliced;
+  }, [simData.points, simState, playbackT, tSim, K, safeTau, signal]);
+
   const yPath = useMemo(
     () =>
-      simData.points
+      visiblePoints
         .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${tToX(pt.t).toFixed(2)} ${tToY(pt.y).toFixed(2)}`)
         .join(' '),
-    [simData.points, tBounds]
+    [visiblePoints, tBounds]
   );
 
   const rPath = useMemo(() => {
@@ -441,15 +979,22 @@ export const FirstOrderModule: React.FC = () => {
     setHoverT(tHover);
   };
 
+  const activeProbeT =
+    hoverT !== null
+      ? hoverT
+      : simState === 'running' || simState === 'paused'
+      ? playbackT
+      : null;
+
   const hovered = useMemo<DataPoint | null>(() => {
-    if (hoverT === null) return null;
-    let y = evalFirstOrderOutput(K, safeTau, signal, hoverT);
+    if (activeProbeT === null) return null;
+    let y = evalFirstOrderOutput(K, safeTau, signal, activeProbeT);
     if (!Number.isFinite(y) || Math.abs(y) > 1e5) {
       y = Math.sign(y || 1) * 1e5;
     }
-    const r = evalReference(signal, hoverT);
-    return { t: hoverT, y, r, e: r - y };
-  }, [hoverT, K, safeTau, signal]);
+    const r = evalReference(signal, activeProbeT);
+    return { t: activeProbeT, y, r, e: r - y };
+  }, [activeProbeT, K, safeTau, signal]);
 
   const tauTex = Math.abs(safeTau - 1) < 1e-6 ? 's' : `${fmt(safeTau, 3)}s`;
   const activeSignalInfo = SIGNALS.find((s) => s.id === signal)!;
@@ -500,6 +1045,54 @@ export const FirstOrderModule: React.FC = () => {
               </button>
             ))}
             <span className="hidden sm:inline-block w-px h-5 bg-slate-200 dark:bg-slate-700 mx-0.5" aria-hidden="true" />
+            {simState === 'running' ? (
+              <button
+                type="button"
+                onClick={handlePause}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-amber-500/50 bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/15 dark:hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Pause className="w-3.5 h-3.5" />
+                <span>Pause ({fmtFixed(playbackT, 1)}s)</span>
+              </button>
+            ) : simState === 'paused' ? (
+              <button
+                type="button"
+                onClick={handleResume}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded bg-sky-600 hover:bg-sky-700 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>Resume</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleRun}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-emerald-600/40 dark:border-emerald-400/40 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>Play</span>
+              </button>
+            )}
+            {simState !== 'ready' && (
+              <button
+                type="button"
+                onClick={handleResetSim}
+                title="Reset playback"
+                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="w-3 h-3" />
+              </button>
+            )}
+            <span className="hidden sm:inline-block w-px h-5 bg-slate-200 dark:bg-slate-700 mx-0.5" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={() => setIsDocsOpen(true)}
+              aria-label="System Documentation & Math Derivations"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+              <span>Docs</span>
+            </button>
             <button
               type="button"
               onClick={() => setIsFullscreen(true)}
@@ -550,6 +1143,34 @@ export const FirstOrderModule: React.FC = () => {
                     {p.label}
                   </button>
                 ))}
+                {simState === 'running' ? (
+                  <button
+                    type="button"
+                    onClick={handlePause}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-amber-500/50 bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300 transition-colors"
+                  >
+                    <Pause className="w-3 h-3" />
+                    <span>Pause</span>
+                  </button>
+                ) : simState === 'paused' ? (
+                  <button
+                    type="button"
+                    onClick={handleResume}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950 transition-colors"
+                  >
+                    <Play className="w-3 h-3" />
+                    <span>Resume</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleRun}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-emerald-600/40 bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300 transition-colors"
+                  >
+                    <Play className="w-3 h-3" />
+                    <span>Play</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -560,11 +1181,35 @@ export const FirstOrderModule: React.FC = () => {
                     setShowRef(true);
                     setShowStepSpecs(true);
                     setSettlingBand('2%');
+                    handleResetSim();
                   }}
                   className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                 >
                   <RotateCcw className="w-3 h-3" />
                   <span>Reset</span>
+                </button>
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor="fo-fs-left-view" className="text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                    Left Panel:
+                  </label>
+                  <select
+                    id="fo-fs-left-view"
+                    value={fsLeftView}
+                    onChange={(e) => setFsLeftView(e.target.value as 'splane' | 'physical')}
+                    className="px-2 py-1 text-xs font-medium rounded border border-slate-300 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-sky-500 cursor-pointer"
+                  >
+                    <option value="splane">Complex s-Plane</option>
+                    <option value="physical">Physical System</option>
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsDocsOpen(true)}
+                  aria-label="System Documentation & Math Derivations"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
+                >
+                  <BookOpen className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                  <span>Docs</span>
                 </button>
                 <button
                   type="button"
@@ -757,9 +1402,22 @@ export const FirstOrderModule: React.FC = () => {
             </div>
           </div>
 
-          {/* Fullscreen Dual-Plot Area: Complex s-Plane (Left) & Time Response (Right) */}
+          {/* Fullscreen Dual-Plot Area: Complex s-Plane OR Physical System (Left) & Time Response (Right) */}
           <div className="flex-1 min-h-0 p-3 grid grid-cols-1 lg:grid-cols-12 gap-3">
-            {/* Left: Complex s-Plane */}
+            {/* Left: Complex s-Plane or Physical Analogous System */}
+            {fsLeftView === 'physical' ? (
+              <FirstOrderPhysicalTank
+                K={K}
+                safeTau={safeTau}
+                signal={signal}
+                tSim={tSim}
+                simState={simState}
+                playbackT={playbackT}
+                hoverT={hoverT}
+                isStable={isStable}
+                fullscreen
+              />
+            ) : (
             <section className="lg:col-span-5 min-h-[360px] lg:min-h-0 h-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg flex flex-col overflow-hidden">
               <div className="px-4 py-2 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
                 <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -885,6 +1543,7 @@ export const FirstOrderModule: React.FC = () => {
                 </span>
               </div>
             </section>
+            )}
 
             {/* Right: Time-Domain Response */}
             <section className="lg:col-span-7 min-h-[360px] lg:min-h-0 h-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg flex flex-col overflow-hidden">
@@ -1735,6 +2394,18 @@ export const FirstOrderModule: React.FC = () => {
                   </section>
               </div>
 
+            {/* Physical Analogous System: Liquid Storage Tank */}
+            <FirstOrderPhysicalTank
+              K={K}
+              safeTau={safeTau}
+              signal={signal}
+              tSim={tSim}
+              simState={simState}
+              playbackT={playbackT}
+              hoverT={hoverT}
+              isStable={isStable}
+            />
+
             {/* Window 4: Metrics & Analytical Connection */}
             <section className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg divide-y divide-slate-200 dark:divide-slate-800 overflow-hidden">
               <div className="px-4 py-2.5 flex items-center justify-between gap-2">
@@ -1858,6 +2529,8 @@ export const FirstOrderModule: React.FC = () => {
               </section>
           </div>
       </div>
+
+      <FirstOrderDocsModal isOpen={isDocsOpen} onClose={() => setIsDocsOpen(false)} />
     </div>
   );
 };

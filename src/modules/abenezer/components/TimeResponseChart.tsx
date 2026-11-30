@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pause, Play, RotateCcw } from 'lucide-react';
+import { RotateCcw } from 'lucide-react';
 import type {
   InputSignalConfig,
   PolynomialPlant,
@@ -28,9 +28,8 @@ interface TimeResponseChartProps {
   simState: SimRunState;
   diverged: boolean;
   fullscreen?: boolean;
-  onRun: () => void;
-  onPause: () => void;
-  onResume: () => void;
+  probeT?: number | null;
+  onProbeTChange?: (t: number | null) => void;
   onResetSim: () => void;
 }
 
@@ -67,9 +66,8 @@ export const TimeResponseChart: React.FC<TimeResponseChartProps> = ({
   simState,
   diverged,
   fullscreen = false,
-  onRun,
-  onPause,
-  onResume,
+  probeT = null,
+  onProbeTChange,
   onResetSim,
 }) => {
   const [hoverT, setHoverT] = useState<number | null>(null);
@@ -152,33 +150,45 @@ export const TimeResponseChart: React.FC<TimeResponseChartProps> = ({
     }
     if (relY < TPAD.top || relY > TPAD.top + TPLOT_H) {
       setHoverT(null);
+      if (onProbeTChange) onProbeTChange(null);
       return;
     }
     const tHover =
       tBounds.tMin + ((relX - TPAD.left) / TPLOT_W) * (tBounds.tMax - tBounds.tMin);
     if (tHover < 0 || tHover > tBounds.tMax) {
       setHoverT(null);
+      if (onProbeTChange) onProbeTChange(null);
       return;
     }
     setHoverT(tHover);
+    if (onProbeTChange) onProbeTChange(tHover);
   };
+
+  const effectiveT =
+    hoverT !== null
+      ? hoverT
+      : probeT !== null && probeT !== undefined
+      ? probeT
+      : (simState === 'running' || simState === 'paused') && visibleSamples.length > 0
+      ? visibleSamples[visibleSamples.length - 1].t
+      : null;
 
   const hovered = useMemo<SimSample | null>(() => {
     const probeSource = visibleSamples.length > 0 ? visibleSamples : samples;
-    if (hoverT === null || probeSource.length === 0) return null;
+    if (effectiveT === null || effectiveT === undefined || probeSource.length === 0) return null;
     const maxVisibleT = probeSource[probeSource.length - 1].t;
-    if (hoverT > maxVisibleT + 1e-6) return null;
-    const fracIdx = (hoverT / Math.max(1e-9, maxVisibleT)) * (probeSource.length - 1);
+    if (effectiveT > maxVisibleT + 1e-6) return probeSource[probeSource.length - 1];
+    const fracIdx = (effectiveT / Math.max(1e-9, maxVisibleT)) * (probeSource.length - 1);
     const i0 = Math.max(0, Math.min(probeSource.length - 1, Math.floor(fracIdx)));
     const i1 = Math.max(0, Math.min(probeSource.length - 1, i0 + 1));
     const p0 = probeSource[i0];
     const p1 = probeSource[i1];
     const alpha =
-      p1.t > p0.t ? Math.max(0, Math.min(1, (hoverT - p0.t) / (p1.t - p0.t))) : 0;
+      p1.t > p0.t ? Math.max(0, Math.min(1, (effectiveT - p0.t) / (p1.t - p0.t))) : 0;
     const y = p0.y + alpha * (p1.y - p0.y);
     const r = p0.r + alpha * (p1.r - p0.r);
-    return { t: hoverT, y, r, e: r - y };
-  }, [hoverT, visibleSamples, samples]);
+    return { t: effectiveT, y, r, e: r - y };
+  }, [effectiveT, visibleSamples, samples]);
 
   const yss = metrics.steadyStateValue;
   const hasStepMetrics =
@@ -199,7 +209,7 @@ export const TimeResponseChart: React.FC<TimeResponseChartProps> = ({
     <section
       aria-label="Time-Domain Response"
       className={`${
-        fullscreen ? 'lg:col-span-7 min-h-[360px] lg:min-h-0 h-full' : 'h-full'
+        fullscreen ? 'lg:col-span-7 min-h-[360px] lg:min-h-0 h-full' : ''
       } bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg flex flex-col overflow-hidden`}
     >
       {/* Header */}
@@ -248,7 +258,10 @@ export const TimeResponseChart: React.FC<TimeResponseChartProps> = ({
             fullscreen ? 'h-full' : 'h-auto'
           } block select-none cursor-crosshair`}
           onMouseMove={handleTimeHover}
-          onMouseLeave={() => setHoverT(null)}
+          onMouseLeave={() => {
+            setHoverT(null);
+            if (onProbeTChange) onProbeTChange(null);
+          }}
           role="img"
           aria-label="3rd-order time response chart"
         >
@@ -774,37 +787,9 @@ export const TimeResponseChart: React.FC<TimeResponseChartProps> = ({
         </div>
       </div>
 
-      {/* Footer: Simulation Playback Controls + Summary Measurements */}
+      {/* Footer: Simulation Reset + Summary Measurements */}
       <div className="px-4 py-2.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 shrink-0">
         <div className="flex items-center gap-1.5 shrink-0">
-          {simState === 'running' ? (
-            <button
-              type="button"
-              onClick={onPause}
-              className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-amber-500/50 bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/15 dark:hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 transition-colors whitespace-nowrap"
-            >
-              <Pause className="w-3 h-3" />
-              <span>Pause</span>
-            </button>
-          ) : simState === 'paused' ? (
-            <button
-              type="button"
-              onClick={onResume}
-              className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-sky-600/40 bg-sky-600 hover:bg-sky-700 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 transition-colors whitespace-nowrap"
-            >
-              <Play className="w-3 h-3" />
-              <span>Resume</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onRun}
-              className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-sky-600/40 dark:border-sky-400/40 bg-sky-50 hover:bg-sky-100 dark:bg-sky-500/10 dark:hover:bg-sky-500/20 text-sky-700 dark:text-sky-300 transition-colors whitespace-nowrap"
-            >
-              <Play className="w-3 h-3" />
-              <span>Run</span>
-            </button>
-          )}
           <button
             type="button"
             onClick={onResetSim}

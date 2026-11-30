@@ -160,7 +160,7 @@ export const SPlanePoleMap: React.FC<SPlanePoleMapProps> = ({
     <section
       aria-label="Complex s-Plane Pole Map"
       className={`${
-        fullscreen ? 'lg:col-span-5 min-h-[360px] lg:min-h-0 h-full' : 'h-full'
+        fullscreen ? 'lg:col-span-5 min-h-[360px] lg:min-h-0 h-full' : ''
       } bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg flex flex-col overflow-hidden`}
     >
       <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">

@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import katex from 'katex';
-import { Maximize2, Minimize2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
+import { BookOpen, Maximize2, Minimize2, Pause, Play, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
 
 type TestSignal = 'impulse' | 'step' | 'ramp' | 'parabolic';
+type SimRunState = 'ready' | 'running' | 'paused' | 'completed';
 
 interface ComplexPole {
   re: number;
@@ -171,6 +172,497 @@ function interpolateCrossing(a: DataPoint, b: DataPoint, target: number): number
   return a.t + Math.max(0, Math.min(1, (target - a.y) / dy)) * (b.t - a.t);
 }
 
+interface SecondOrderDocsModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+const SecondOrderDocsModal: React.FC<SecondOrderDocsModalProps> = ({ isOpen, onClose }) => {
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [isOpen, onClose]);
+
+  if (!isOpen) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-[1px]"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="so-docs-title"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-3xl max-h-[85vh] overflow-y-auto bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="sticky top-0 z-10 bg-white dark:bg-[#111827] px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
+          <div>
+            <h2 id="so-docs-title" className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
+              Second-Order System Lab — Derivations &amp; Mathematical Reference
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Canonical Parameterization, Damping Regimes, Closed-Form Step Response &amp; Transient Specifications
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close documentation"
+            className="p-2 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-6 space-y-6 text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+          <section className="space-y-2">
+            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+              1. Canonical Second-Order Ordinary Differential Equation
+            </h3>
+            <p>
+              A canonical second-order linear time-invariant (LTI) system is parameterized by its undamped natural frequency <Tex math="\omega_n" />, damping ratio <Tex math="\zeta" />, and DC gain <Tex math="K" />:
+            </p>
+            <div className="p-3 rounded-md bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 overflow-x-auto">
+              <Tex block math="\frac{d^2 y(t)}{dt^2} + 2\zeta\omega_n \frac{dy(t)}{dt} + \omega_n^2 y(t) = K\omega_n^2 r(t)" />
+            </div>
+            <p>
+              Taking the unilateral Laplace transform with zero initial states (<Tex math="y(0) = 0, \dot{y}(0) = 0" />) yields the canonical closed-loop transfer function:
+            </p>
+            <div className="p-3 rounded-md bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 overflow-x-auto">
+              <Tex block math="G(s) = \frac{Y(s)}{R(s)} = \frac{K\omega_n^2}{s^2 + 2\zeta\omega_n s + \omega_n^2}" />
+            </div>
+            <p>
+              The characteristic equation <Tex math="s^2 + 2\zeta\omega_n s + \omega_n^2 = 0" /> yields the two system poles via the quadratic formula:
+            </p>
+            <div className="p-3 rounded-md bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 overflow-x-auto">
+              <Tex block math="s_{1,2} = -\zeta\omega_n \pm \omega_n\sqrt{\zeta^2 - 1}" />
+            </div>
+          </section>
+
+          <section className="space-y-2">
+            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+              2. Classification of Damping Regimes
+            </h3>
+            <ul className="list-disc pl-5 space-y-2 text-xs sm:text-sm">
+              <li>
+                <strong>Undamped (<Tex math="\zeta = 0" />):</strong> Pure imaginary conjugate poles <Tex math="s_{1,2} = \pm j\omega_n" /> on the imaginary axis. Yields persistent, non-decaying sinusoidal oscillations of frequency <Tex math="\omega_n" />.
+              </li>
+              <li>
+                <strong>Underdamped (<Tex math="0 < \zeta < 1" />):</strong> Complex conjugate poles in the open left-half plane (LHP):
+                <div className="p-1.5 rounded bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 mt-1">
+                  <Tex block math="s_{1,2} = -\sigma \pm j\omega_d, \quad \sigma = \zeta\omega_n, \quad \omega_d = \omega_n\sqrt{1-\zeta^2}, \quad \theta = \arccos(\zeta)" />
+                </div>
+                The response exhibits damped sinusoidal oscillations with transient overshoot. The radial distance from the origin is <Tex math="|s_i| = \omega_n" />, and <Tex math="\theta" /> is the angle with the negative real axis.
+              </li>
+              <li>
+                <strong>Critically Damped (<Tex math="\zeta = 1" />):</strong> Repeated real pole at <Tex math="s_{1,2} = -\omega_n" /> in the LHP. Gives the fastest possible monotonic transition to steady-state without any overshoot.
+              </li>
+              <li>
+                <strong>Overdamped (<Tex math="\zeta > 1" />):</strong> Two distinct negative real poles:
+                <div className="p-1.5 rounded bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 mt-1">
+                  <Tex block math="s_{1,2} = -\zeta\omega_n \pm \omega_n\sqrt{\zeta^2 - 1}" />
+                </div>
+                The response is the sum of two decaying real exponentials. The pole closer to the <Tex math="j\omega" />-axis acts as the dominant pole and governs the sluggish settling.
+              </li>
+              <li>
+                <strong>Unstable (<Tex math="\zeta < 0" />):</strong> Poles lie in the right-half plane (RHP). Negative damping introduces energy into the system, causing exponentially growing oscillations or exponential divergence.
+              </li>
+            </ul>
+          </section>
+
+          <section className="space-y-2">
+            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+              3. Closed-Form Step Response &amp; Exact Metric Derivations
+            </h3>
+            <p>
+              For the underdamped case (<Tex math="0 < \zeta < 1" />) with unit step input <Tex math="R(s) = 1/s" />:
+            </p>
+            <div className="p-3 rounded-md bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 overflow-x-auto">
+              <Tex block math="y(t) = K\left[ 1 - \frac{e^{-\sigma t}}{\sqrt{1-\zeta^2}} \sin(\omega_d t + \theta) \right] u(t), \quad \theta = \arctan\left(\frac{\sqrt{1-\zeta^2}}{\zeta}\right)" />
+            </div>
+            <p>Differentiating <Tex math="y(t)" /> and finding the critical points <Tex math="\dot{y}(t) = 0" /> yields the fundamental transient specifications:</p>
+            <ul className="list-disc pl-5 space-y-2 text-xs sm:text-sm">
+              <li>
+                <strong>Peak Time (<Tex math="t_p" />):</strong> The first local extremum occurs when <Tex math="\sin(\omega_d t) = 0" /> at <Tex math="\omega_d t = \pi" />:
+                <div className="p-1.5 rounded bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 mt-1">
+                  <Tex block math="t_p = \frac{\pi}{\omega_d} = \frac{\pi}{\omega_n\sqrt{1-\zeta^2}}" />
+                </div>
+              </li>
+              <li>
+                <strong>Maximum Percent Overshoot (<Tex math="M_p" />):</strong> Substituting <Tex math="t = t_p" /> into <Tex math="y(t)" />:
+                <div className="p-1.5 rounded bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 mt-1">
+                  <Tex block math="y(t_p) = K\left(1 + e^{-\sigma \pi/\omega_d}\right) \implies M_p = e^{-\frac{\pi\zeta}{\sqrt{1-\zeta^2}}} = e^{-\pi/\tan\theta}, \quad \%\text{OS} = 100 \times M_p" />
+                </div>
+                Overshoot depends purely on <Tex math="\zeta" /> and damping angle <Tex math="\theta" />, independent of <Tex math="\omega_n" />!
+              </li>
+              <li>
+                <strong>Settling Time (<Tex math="t_s" />):</strong> Determined by the decay of the exponential envelope <Tex math="e^{-\sigma t} = e^{-\zeta\omega_n t}" /> to within tolerance fraction <Tex math="\epsilon" />:
+                <div className="p-1.5 rounded bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 mt-1">
+                  <Tex block math="t_s(2\%) \approx \frac{4}{\zeta\omega_n} = \frac{4}{\sigma}, \qquad t_s(5\%) \approx \frac{3}{\zeta\omega_n} = \frac{3}{\sigma}" />
+                </div>
+              </li>
+              <li>
+                <strong>Rise Time (<Tex math="t_r" />, 10% to 90%):</strong>
+                <div className="p-1.5 rounded bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 mt-1">
+                  <Tex block math="t_r \approx \frac{0.8 + 2.5\zeta}{\omega_n} \approx \frac{\pi - \theta}{\omega_d} \quad (0.3 \le \zeta \le 0.8)" />
+                </div>
+              </li>
+              <li>
+                <strong>Delay Time (<Tex math="t_d" />, 50% crossing):</strong>
+                <div className="p-1.5 rounded bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 mt-1">
+                  <Tex block math="t_d \approx \frac{1 + 0.7\zeta}{\omega_n}" />
+                </div>
+              </li>
+            </ul>
+          </section>
+
+          <section className="space-y-2">
+            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+              4. Physical Analogous System: Mass-Spring-Damper
+            </h3>
+            <p>
+              A mechanical translational mass-spring-damper system consists of a mass cart <Tex math="m" /> attached to a rigid wall through a spring of stiffness <Tex math="k" /> and a viscous dashpot of damping coefficient <Tex math="c" />, acted upon by an external applied force <Tex math="F(t) = r(t)" />:
+            </p>
+            <div className="p-3 rounded-md bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 overflow-x-auto">
+              <Tex block math="m \frac{d^2 x(t)}{dt^2} + c \frac{dx(t)}{dt} + k x(t) = F(t) \implies \frac{d^2 x(t)}{dt^2} + \frac{c}{m} \frac{dx(t)}{dt} + \frac{k}{m} x(t) = \frac{F(t)}{m}" />
+            </div>
+            <p>Direct term-by-term matching with the standard canonical second-order equation gives:</p>
+            <div className="p-3 rounded-md bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 overflow-x-auto">
+              <Tex block math="\omega_n = \sqrt{\frac{k}{m}}, \quad 2\zeta\omega_n = \frac{c}{m} \implies \zeta = \frac{c}{2\sqrt{km}}, \quad K_{dc} = \frac{1}{k}" />
+            </div>
+            <p>
+              Cart displacement <Tex math="x(t)" /> maps directly to the system response <Tex math="y(t)" />. The spring provides restoring force <Tex math="F_s = -k x" />, and the dashpot dissipates kinetic energy as viscous heat <Tex math="F_d = -c \dot{x}" />.
+            </p>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+interface SecondOrderPhysicalMSDProps {
+  K: number;
+  wn: number;
+  zeta: number;
+  tSim: number;
+  simState: SimRunState;
+  playbackT: number;
+  hoverT: number | null;
+  points: DataPoint[];
+  fullscreen?: boolean;
+}
+
+const SecondOrderPhysicalMSD: React.FC<SecondOrderPhysicalMSDProps> = ({
+  wn,
+  zeta,
+  tSim,
+  simState,
+  playbackT,
+  hoverT,
+  points,
+  fullscreen = false,
+}) => {
+  const activeT =
+    hoverT !== null
+      ? hoverT
+      : simState === 'running' || simState === 'paused' || simState === 'completed'
+      ? playbackT
+      : tSim;
+
+  const syncBadge =
+    hoverT !== null
+      ? 'Hover Probe'
+      : simState === 'running'
+      ? 'Playing'
+      : simState === 'paused'
+      ? 'Paused'
+      : simState === 'completed'
+      ? 'Completed'
+      : 'Synced with Graph';
+
+  const { currentY, currentR, currentDy } = useMemo(() => {
+    if (!points || points.length === 0) return { currentY: 0, currentR: 0, currentDy: 0 };
+    const tClamped = Math.max(0, Math.min(tSim, activeT));
+    const maxT = points[points.length - 1].t;
+    const frac = (tClamped / Math.max(1e-9, maxT)) * (points.length - 1);
+    const i0 = Math.max(0, Math.min(points.length - 1, Math.floor(frac)));
+    const i1 = Math.max(0, Math.min(points.length - 1, i0 + 1));
+    const p0 = points[i0];
+    const p1 = points[i1];
+    const dtSeg = p1.t - p0.t;
+    const alpha = dtSeg > 1e-9 ? (tClamped - p0.t) / dtSeg : 0;
+    const y = p0.y + alpha * (p1.y - p0.y);
+    const r = p0.r + alpha * (p1.r - p0.r);
+
+    const slopeAt = (idx: number) => {
+      const a = points[Math.max(0, idx - 1)];
+      const b = points[Math.min(points.length - 1, idx + 1)];
+      const d = b.t - a.t;
+      return d > 1e-9 ? (b.y - a.y) / d : 0;
+    };
+    const dy0 = slopeAt(i0);
+    const dy1 = slopeAt(i1);
+    const dy = dy0 + alpha * (dy1 - dy0);
+    return { currentY: y, currentR: r, currentDy: dy };
+  }, [points, activeT, tSim]);
+
+  const { maxAbsY, maxAbsR } = useMemo(() => {
+    let my = 1.2;
+    let mr = 1.2;
+    for (const s of points) {
+      if (Number.isFinite(s.y) && Math.abs(s.y) > my && Math.abs(s.y) < 1e4) {
+        my = Math.abs(s.y);
+      }
+      if (Number.isFinite(s.r) && Math.abs(s.r) > mr && Math.abs(s.r) < 1e4) {
+        mr = Math.abs(s.r);
+      }
+    }
+    return { maxAbsY: Math.max(1, my), maxAbsR: Math.max(1, mr) };
+  }, [points]);
+
+  const m = 1.0;
+  const k = wn * wn;
+  const c = 2 * zeta * wn;
+  const springForce = -k * currentY;
+  const dampingForce = -c * currentDy;
+
+  const wallX = 32;
+  const cartNeutralX = 212;
+  const cartWidth = 84;
+  const cartHeight = 50;
+  const cartY = 90;
+
+  const rawOffset = (currentY / maxAbsY) * 62;
+  const dispPx =
+    Math.abs(rawOffset) <= 62
+      ? rawOffset
+      : Math.sign(rawOffset) * (62 + 12 * Math.tanh((Math.abs(rawOffset) - 62) / 18));
+  const cartX = cartNeutralX + dispPx;
+
+  const springStart = wallX;
+  const springEnd = cartX;
+  const springLen = Math.max(24, springEnd - springStart);
+  const coils = 8;
+  const coilW = springLen / (coils * 2);
+  const springY = 104;
+  const springH = 10;
+
+  const springPath = useMemo(() => {
+    let d = `M ${springStart} ${springY}`;
+    for (let i = 0; i < coils; i++) {
+      const xPeak1 = springStart + (2 * i + 0.5) * coilW;
+      const xPeak2 = springStart + (2 * i + 1.5) * coilW;
+      d += ` L ${xPeak1.toFixed(1)} ${springY - springH} L ${xPeak2.toFixed(1)} ${springY + springH}`;
+    }
+    d += ` L ${springEnd.toFixed(1)} ${springY}`;
+    return d;
+  }, [springStart, springEnd, coils, coilW, springY, springH]);
+
+  const cylStart = wallX;
+  const cylLen = 78;
+  const cylY = 128;
+  const pistonX = Math.max(cylStart + 12, Math.min(cylStart + cylLen - 10, cylStart + cylLen * 0.5 + dispPx * 0.35));
+
+  const forceArrowLen = 36 * Math.tanh(currentR / maxAbsR);
+
+  return (
+    <section
+      className={`${
+        fullscreen ? 'lg:col-span-5 min-h-[360px] lg:min-h-0 h-full' : ''
+      } bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden flex flex-col`}
+    >
+      <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-2">
+          <div
+            className={`w-2.5 h-2.5 rounded-full ${
+              simState === 'running'
+                ? 'bg-indigo-500 animate-pulse'
+                : hoverT !== null
+                ? 'bg-sky-500'
+                : 'bg-slate-400'
+            }`}
+          />
+          <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+            Physical Analogous System: Mass-Spring-Damper
+          </h2>
+          {!fullscreen && (
+            <span className="hidden sm:inline-block text-xs text-slate-500 dark:text-slate-400">
+              (<Tex math="m\ddot{x} + c\dot{x} + kx = F(t)" />)
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 font-mono text-xs text-slate-600 dark:text-slate-300 shrink-0">
+          <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[11px] font-sans font-medium text-slate-600 dark:text-slate-300">
+            {syncBadge}
+          </span>
+          <span className="tabular-nums font-semibold text-indigo-700 dark:text-indigo-400">
+            <Tex math={`t = ${fmtFixed(activeT, 2)}\\,\\text{s}`} />
+          </span>
+        </div>
+      </div>
+
+      <div
+        className={
+          fullscreen
+            ? 'flex-1 min-h-0 p-3 flex flex-col gap-3'
+            : 'p-4 grid grid-cols-1 md:grid-cols-12 gap-4 items-center'
+        }
+      >
+        <div
+          className={
+            fullscreen
+              ? 'flex-1 min-h-0 flex justify-center items-center bg-slate-50/60 dark:bg-[#0B0E17]/60 rounded-lg p-3 border border-slate-200/80 dark:border-slate-800/80'
+              : 'md:col-span-7 flex justify-center items-center bg-slate-50/60 dark:bg-[#0B0E17]/60 rounded-lg p-3 border border-slate-200/80 dark:border-slate-800/80'
+          }
+        >
+          <svg
+            viewBox="0 0 420 200"
+            preserveAspectRatio="xMidYMid meet"
+            className={`${
+              fullscreen ? 'w-full h-full max-h-full' : 'w-full max-w-[440px] h-auto'
+            } select-none overflow-visible`}
+          >
+            <defs>
+              <pattern id="msdWallHatch" width="8" height="8" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
+                <line x1="0" y1="0" x2="0" y2="8" stroke="#94a3b8" strokeWidth="1.5" />
+              </pattern>
+              <pattern id="msdFloorHatch" width="8" height="8" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
+                <line x1="0" y1="0" x2="0" y2="8" stroke="#cbd5e1" strokeWidth="1" />
+              </pattern>
+              <linearGradient id="msdCartGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#4f46e5" />
+                <stop offset="100%" stopColor="#3730a3" />
+              </linearGradient>
+            </defs>
+
+            <rect x="12" y="40" width="20" height="125" fill="url(#msdWallHatch)" stroke="#64748b" strokeWidth="1.5" />
+            <line x1="32" y1="35" x2="32" y2="170" stroke="#475569" strokeWidth="3" />
+
+            <line x1="16" y1="165" x2="404" y2="165" stroke="#475569" strokeWidth="2.5" />
+            <rect x="16" y="166" width="388" height="12" fill="url(#msdFloorHatch)" />
+
+            <line x1={cartNeutralX + cartWidth / 2} y1="48" x2={cartNeutralX + cartWidth / 2} y2="165" strokeDasharray="4 3" stroke="#94a3b8" strokeWidth="1.25" opacity="0.75" />
+            <text x={cartNeutralX + cartWidth / 2} y="42" textAnchor="middle" className="fill-slate-500 font-mono text-[9px]">
+              x = 0 (Rest)
+            </text>
+
+            <path d={springPath} fill="none" stroke="#6366f1" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+            <text x={(wallX + cartX) / 2} y="84" textAnchor="middle" className="fill-indigo-600 dark:fill-indigo-400 font-mono text-[9px] font-semibold">
+              k = {fmtFixed(k, 1)} N/m
+            </text>
+
+            <rect x={cylStart} y={cylY - 9} width={cylLen} height="18" rx="2" fill="#334155" stroke="#64748b" strokeWidth="1.5" />
+            <rect x={cylStart + 2} y={cylY - 7} width={cylLen - 4} height="14" fill="#0f172a" opacity="0.6" />
+            <line x1={pistonX} y1={cylY} x2={cartX} y2={cylY} stroke="#cbd5e1" strokeWidth="3.5" strokeLinecap="round" />
+            <line x1={pistonX} y1={cylY - 7} x2={pistonX} y2={cylY + 7} stroke="#e2e8f0" strokeWidth="3.5" strokeLinecap="round" />
+            <text x={cylStart + cylLen / 2} y="152" textAnchor="middle" className="fill-slate-500 font-mono text-[9px]">
+              c = {fmtFixed(c, 2)} N·s/m
+            </text>
+
+            <rect x={cartX} y={cartY} width={cartWidth} height={cartHeight} rx="6" fill="url(#msdCartGrad)" stroke="#312e81" strokeWidth="1.5" />
+            <text x={cartX + cartWidth / 2} y={cartY + 24} textAnchor="middle" fill="#ffffff" className="font-display font-semibold text-xs">
+              m = {m.toFixed(1)} kg
+            </text>
+            <text x={cartX + cartWidth / 2} y={cartY + 39} textAnchor="middle" fill="#c7d2fe" className="font-mono text-[9px]">
+              x = {fmtFixed(currentY, 3)} m
+            </text>
+
+            <circle cx={cartX + 20} cy="153" r="10" fill="#1e293b" stroke="#94a3b8" strokeWidth="2" />
+            <circle cx={cartX + 20} cy="153" r="3" fill="#cbd5e1" />
+            <circle cx={cartX + cartWidth - 20} cy="153" r="10" fill="#1e293b" stroke="#94a3b8" strokeWidth="2" />
+            <circle cx={cartX + cartWidth - 20} cy="153" r="3" fill="#cbd5e1" />
+
+            {Math.abs(forceArrowLen) > 3 && (
+              <g>
+                <line
+                  x1={cartX + cartWidth}
+                  y1={cartY + 25}
+                  x2={cartX + cartWidth + forceArrowLen}
+                  y2={cartY + 25}
+                  stroke="#f59e0b"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                />
+                <polygon
+                  points={
+                    forceArrowLen > 0
+                      ? `${cartX + cartWidth + forceArrowLen + 6},${cartY + 25} ${cartX + cartWidth + forceArrowLen},${cartY + 20} ${cartX + cartWidth + forceArrowLen},${cartY + 30}`
+                      : `${cartX + cartWidth + forceArrowLen - 6},${cartY + 25} ${cartX + cartWidth + forceArrowLen},${cartY + 20} ${cartX + cartWidth + forceArrowLen},${cartY + 30}`
+                  }
+                  fill="#f59e0b"
+                />
+                <text
+                  x={cartX + cartWidth + forceArrowLen + (forceArrowLen > 0 ? 10 : -10)}
+                  y={cartY + 29}
+                  textAnchor={forceArrowLen > 0 ? 'start' : 'end'}
+                  className="fill-amber-600 dark:fill-amber-400 font-mono text-[9px] font-semibold"
+                >
+                  F(t)
+                </text>
+              </g>
+            )}
+
+            <line x1={cartNeutralX + cartWidth / 2} y1="184" x2={cartX + cartWidth / 2} y2="184" stroke="#6366f1" strokeWidth="1.5" strokeDasharray="3 2" />
+            <circle cx={cartX + cartWidth / 2} cy="184" r="3" fill="#6366f1" />
+            <circle cx={cartNeutralX + cartWidth / 2} cy="184" r="2.5" fill="#94a3b8" />
+            <text x={(cartNeutralX + cartX + cartWidth) / 2} y="196" textAnchor="middle" className="fill-indigo-600 dark:fill-indigo-400 font-mono text-[9px]">
+              Δx = {fmtFixed(currentY, 2)}m
+            </text>
+          </svg>
+        </div>
+
+        {!fullscreen && (
+        <div className="md:col-span-5 space-y-2.5 text-xs">
+          <div className="p-2.5 rounded-md bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 space-y-1">
+            <div className="font-semibold text-slate-800 dark:text-slate-200 flex items-center justify-between">
+              <span>Mechanical Dynamics</span>
+              <span className="text-[10px] font-mono text-indigo-600 dark:text-indigo-400">2nd-Order LTI</span>
+            </div>
+            <p className="text-slate-600 dark:text-slate-400 text-[11px] leading-relaxed">
+              Inertial mass <Tex math="m = 1\,\text{kg}" /> opposes acceleration <Tex math="\ddot{x}" />, spring <Tex math={`k = ${fmtFixed(k, 1)}\\,\\text{N/m}`} /> generates restoring force, and dashpot <Tex math={`c = ${fmtFixed(c, 2)}\\,\\text{N}\\cdot\\text{s/m}`} /> dissipates kinetic energy.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 text-[11px]">
+            <div className="p-2 rounded bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+              <span className="text-slate-500 dark:text-slate-400">Displacement <Tex math="x(t)" /></span>
+              <div className="font-mono font-semibold text-indigo-700 dark:text-indigo-400 mt-0.5">
+                {fmtFixed(currentY, 3)} m
+              </div>
+            </div>
+            <div className="p-2 rounded bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+              <span className="text-slate-500 dark:text-slate-400">Velocity <Tex math="\dot{x}(t)" /></span>
+              <div className="font-mono font-semibold text-sky-700 dark:text-sky-400 mt-0.5">
+                {fmtFixed(currentDy, 3)} m/s
+              </div>
+            </div>
+            <div className="p-2 rounded bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+              <span className="text-slate-500 dark:text-slate-400">Spring Force <Tex math="F_s = -kx" /></span>
+              <div className="font-mono font-semibold text-slate-700 dark:text-slate-300 mt-0.5">
+                {fmtFixed(springForce, 2)} N
+              </div>
+            </div>
+            <div className="p-2 rounded bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+              <span className="text-slate-500 dark:text-slate-400">Damping Drag <Tex math="F_d = -c\dot{x}" /></span>
+              <div className="font-mono font-semibold text-slate-700 dark:text-slate-300 mt-0.5">
+                {fmtFixed(dampingForce, 2)} N
+              </div>
+            </div>
+          </div>
+        </div>
+        )}
+      </div>
+    </section>
+  );
+};
+
 export const SecondOrderModule: React.FC = () => {
   const [K, setK] = useState<number>(1);
   const [wn, setWn] = useState<number>(2.5);
@@ -184,11 +676,16 @@ export const SecondOrderModule: React.FC = () => {
   const [hoveredPoleIdx, setHoveredPoleIdx] = useState<number | null>(null);
   const [hoverT, setHoverT] = useState<number | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [fsLeftView, setFsLeftView] = useState<'splane' | 'physical'>('splane');
+  const [isDocsOpen, setIsDocsOpen] = useState<boolean>(false);
+  const [simState, setSimState] = useState<SimRunState>('ready');
+  const [playbackT, setPlaybackT] = useState<number>(0);
+  const playbackTRef = useRef<number>(0);
 
   useEffect(() => {
     if (!isFullscreen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsFullscreen(false);
+      if (e.key === 'Escape' && !isDocsOpen) setIsFullscreen(false);
     };
     window.addEventListener('keydown', onKeyDown);
     const prevOverflow = document.body.style.overflow;
@@ -197,7 +694,53 @@ export const SecondOrderModule: React.FC = () => {
       window.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = prevOverflow;
     };
-  }, [isFullscreen]);
+  }, [isFullscreen, isDocsOpen]);
+
+  // Continuous smooth animation loop when simState === 'running'
+  useEffect(() => {
+    if (simState !== 'running') return;
+    let rafId = 0;
+    let lastTime = performance.now();
+    const rate = tSim > 12 ? tSim / 12 : 1;
+
+    const tick = (now: number) => {
+      const dtReal = Math.min(0.1, Math.max(0, (now - lastTime) / 1000));
+      lastTime = now;
+      const next = playbackTRef.current + dtReal * rate;
+      if (next >= tSim) {
+        playbackTRef.current = tSim;
+        setPlaybackT(tSim);
+        setSimState('completed');
+        return;
+      }
+      playbackTRef.current = next;
+      setPlaybackT(next);
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [simState, tSim]);
+
+  const handleRun = () => {
+    playbackTRef.current = 0;
+    setPlaybackT(0);
+    setSimState('running');
+  };
+
+  const handlePause = () => {
+    if (simState === 'running') setSimState('paused');
+  };
+
+  const handleResume = () => {
+    if (simState === 'paused') setSimState('running');
+  };
+
+  const handleResetSim = () => {
+    playbackTRef.current = 0;
+    setPlaybackT(0);
+    setSimState('ready');
+  };
 
   const safeWn = Math.max(0.05, wn);
 
@@ -250,7 +793,7 @@ export const SecondOrderModule: React.FC = () => {
     zeta >= 0 && zeta <= 1 ? (Math.acos(zeta) * 180) / Math.PI : null;
 
   const simData = useMemo(
-    () => integrateSecondOrder(K, safeWn, zeta, signal, tSim, 320),
+    () => integrateSecondOrder(K, safeWn, zeta, signal, tSim, 500),
     [K, safeWn, zeta, signal, tSim]
   );
 
@@ -576,12 +1119,34 @@ export const SecondOrderModule: React.FC = () => {
   const txTicks = useMemo(() => niceTicks(tBounds.tMin, tBounds.tMax, 6), [tBounds]);
   const tyTicks = useMemo(() => niceTicks(tBounds.yMin, tBounds.yMax, 5), [tBounds]);
 
+  const visiblePoints = useMemo(() => {
+    const full = simData.points;
+    if ((simState !== 'running' && simState !== 'paused') || full.length === 0) {
+      return full;
+    }
+    const tCap = Math.max(0, Math.min(tSim, playbackT));
+    const sliced = full.filter((pt) => pt.t <= tCap);
+    if (sliced.length === 0) {
+      return [full[0]];
+    }
+    const lastIdx = sliced.length - 1;
+    if (lastIdx < full.length - 1 && tCap > sliced[lastIdx].t) {
+      const p0 = full[lastIdx];
+      const p1 = full[lastIdx + 1];
+      const alpha = p1.t > p0.t ? Math.max(0, Math.min(1, (tCap - p0.t) / (p1.t - p0.t))) : 0;
+      const yTip = p0.y + alpha * (p1.y - p0.y);
+      const rTip = evalReference(signal, tCap);
+      return [...sliced, { t: tCap, y: yTip, r: rTip, e: rTip - yTip }];
+    }
+    return sliced;
+  }, [simData.points, simState, playbackT, tSim, signal]);
+
   const yPath = useMemo(
     () =>
-      simData.points
+      visiblePoints
         .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${tToX(pt.t).toFixed(2)} ${tToY(pt.y).toFixed(2)}`)
         .join(' '),
-    [simData.points, tBounds]
+    [visiblePoints, tBounds]
   );
   const rPath = useMemo(() => {
     if (!showRef || signal === 'impulse') return '';
@@ -619,19 +1184,27 @@ export const SecondOrderModule: React.FC = () => {
     setHoverT(tHover);
   };
 
+  const activeProbeT =
+    hoverT !== null
+      ? hoverT
+      : simState === 'running' || simState === 'paused'
+      ? playbackT
+      : null;
+
   const hovered = useMemo<DataPoint | null>(() => {
-    if (hoverT === null || simData.points.length === 0) return null;
+    if (activeProbeT === null || simData.points.length === 0) return null;
     const pts = simData.points;
-    const fracIdx = (hoverT / Math.max(1e-9, tBounds.tMax)) * (pts.length - 1);
+    const clampedT = Math.max(0, Math.min(tBounds.tMax, activeProbeT));
+    const fracIdx = (clampedT / Math.max(1e-9, tBounds.tMax)) * (pts.length - 1);
     const i0 = Math.max(0, Math.min(pts.length - 1, Math.floor(fracIdx)));
     const i1 = Math.max(0, Math.min(pts.length - 1, i0 + 1));
     const p0 = pts[i0];
     const p1 = pts[i1];
-    const alpha = p1.t > p0.t ? Math.max(0, Math.min(1, (hoverT - p0.t) / (p1.t - p0.t))) : 0;
+    const alpha = p1.t > p0.t ? Math.max(0, Math.min(1, (clampedT - p0.t) / (p1.t - p0.t))) : 0;
     const y = p0.y + alpha * (p1.y - p0.y);
-    const r = evalReference(signal, hoverT);
-    return { t: hoverT, y, r, e: r - y };
-  }, [hoverT, simData.points, tBounds.tMax, signal]);
+    const r = evalReference(signal, clampedT);
+    return { t: clampedT, y, r, e: r - y };
+  }, [activeProbeT, simData.points, tBounds.tMax, signal]);
 
   const c1 = 2 * zeta * safeWn;
   const c0 = safeWn * safeWn;
@@ -690,6 +1263,54 @@ export const SecondOrderModule: React.FC = () => {
               </button>
             ))}
             <span className="hidden sm:inline-block w-px h-5 bg-slate-200 dark:bg-slate-700 mx-0.5" aria-hidden="true" />
+            {simState === 'running' ? (
+              <button
+                type="button"
+                onClick={handlePause}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-amber-500/50 bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/15 dark:hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Pause className="w-3.5 h-3.5" />
+                <span>Pause ({fmtFixed(playbackT, 1)}s)</span>
+              </button>
+            ) : simState === 'paused' ? (
+              <button
+                type="button"
+                onClick={handleResume}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded bg-sky-600 hover:bg-sky-700 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>Resume</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleRun}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-emerald-600/40 dark:border-emerald-400/40 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>Play</span>
+              </button>
+            )}
+            {simState !== 'ready' && (
+              <button
+                type="button"
+                onClick={handleResetSim}
+                title="Reset playback"
+                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="w-3 h-3" />
+              </button>
+            )}
+            <span className="hidden sm:inline-block w-px h-5 bg-slate-200 dark:bg-slate-700 mx-0.5" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={() => setIsDocsOpen(true)}
+              aria-label="System Documentation & Math Derivations"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+              <span>Docs</span>
+            </button>
             <button
               type="button"
               onClick={() => setIsFullscreen(true)}
@@ -748,6 +1369,34 @@ export const SecondOrderModule: React.FC = () => {
                     )}
                   </button>
                 ))}
+                {simState === 'running' ? (
+                  <button
+                    type="button"
+                    onClick={handlePause}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-amber-500/50 bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300 transition-colors"
+                  >
+                    <Pause className="w-3 h-3" />
+                    <span>Pause</span>
+                  </button>
+                ) : simState === 'paused' ? (
+                  <button
+                    type="button"
+                    onClick={handleResume}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950 transition-colors"
+                  >
+                    <Play className="w-3 h-3" />
+                    <span>Resume</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleRun}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-emerald-600/40 bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300 transition-colors"
+                  >
+                    <Play className="w-3 h-3" />
+                    <span>Play</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -759,11 +1408,35 @@ export const SecondOrderModule: React.FC = () => {
                     setShowRef(true);
                     setShowStepSpecs(true);
                     setSettlingBand('2%');
+                    handleResetSim();
                   }}
                   className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                 >
                   <RotateCcw className="w-3 h-3" />
                   <span>Reset</span>
+                </button>
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor="so-fs-left-view" className="text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                    Left Panel:
+                  </label>
+                  <select
+                    id="so-fs-left-view"
+                    value={fsLeftView}
+                    onChange={(e) => setFsLeftView(e.target.value as 'splane' | 'physical')}
+                    className="px-2 py-1 text-xs font-medium rounded border border-slate-300 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-sky-500 cursor-pointer"
+                  >
+                    <option value="splane">Complex s-Plane</option>
+                    <option value="physical">Physical System</option>
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsDocsOpen(true)}
+                  aria-label="System Documentation & Math Derivations"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
+                >
+                  <BookOpen className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                  <span>Docs</span>
                 </button>
                 <button
                   type="button"
@@ -965,9 +1638,22 @@ export const SecondOrderModule: React.FC = () => {
             </div>
           </div>
 
-          {/* Fullscreen Dual-Plot Area: Complex s-Plane (Left) & Time Response (Right) */}
+          {/* Fullscreen Dual-Plot Area: Complex s-Plane OR Physical System (Left) & Time Response (Right) */}
           <div className="flex-1 min-h-0 p-3 grid grid-cols-1 lg:grid-cols-12 gap-3">
-            {/* Left: Complex s-Plane */}
+            {/* Left: Complex s-Plane or Physical Analogous System */}
+            {fsLeftView === 'physical' ? (
+              <SecondOrderPhysicalMSD
+                K={K}
+                wn={wn}
+                zeta={zeta}
+                tSim={tSim}
+                simState={simState}
+                playbackT={playbackT}
+                hoverT={hoverT}
+                points={simData.points}
+                fullscreen
+              />
+            ) : (
             <section className="lg:col-span-5 min-h-[360px] lg:min-h-0 h-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg flex flex-col overflow-hidden">
               <div className="px-4 py-2 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
                 <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -1115,6 +1801,7 @@ export const SecondOrderModule: React.FC = () => {
                 ))}
               </div>
             </section>
+            )}
 
             {/* Right: Time-Domain Response */}
             <section className="lg:col-span-7 min-h-[360px] lg:min-h-0 h-full bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg flex flex-col overflow-hidden">
@@ -2006,6 +2693,18 @@ export const SecondOrderModule: React.FC = () => {
                   </section>
               </div>
 
+            {/* Physical Analogous System: Mass-Spring-Damper */}
+            <SecondOrderPhysicalMSD
+              K={K}
+              wn={wn}
+              zeta={zeta}
+              tSim={tSim}
+              simState={simState}
+              playbackT={playbackT}
+              hoverT={hoverT}
+              points={simData.points}
+            />
+
             {/* Window 4: Metrics & Analytical Connection */}
             <section className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg divide-y divide-slate-200 dark:divide-slate-800 overflow-hidden">
               <div className="px-4 py-2.5 flex items-center justify-between gap-2">
@@ -2169,6 +2868,8 @@ export const SecondOrderModule: React.FC = () => {
               </section>
           </div>
       </div>
+
+      <SecondOrderDocsModal isOpen={isDocsOpen} onClose={() => setIsDocsOpen(false)} />
     </div>
   );
 };

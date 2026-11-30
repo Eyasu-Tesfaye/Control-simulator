@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Maximize2, Minimize2, Pause, Play, RotateCcw } from 'lucide-react';
 import {
   computeModalContributions,
@@ -24,6 +24,7 @@ import { SPlanePoleMap } from './components/SPlanePoleMap';
 import { TimeResponseChart, type SimRunState } from './components/TimeResponseChart';
 import { AnalyticalSection } from './components/AnalyticalSection';
 import { DocsModal } from './components/DocsModal';
+import { ThirdOrderPhysicalSystem } from './components/ThirdOrderPhysicalSystem';
 import { fmt, formatModeAFactoredTex, formatPolynomialTex, Tex } from './components/Tex';
 
 const DEFAULT_MODE_A: ModeAParams = { K: 2.0, wn: 2.5, zeta: 0.35, p3: 2.0 };
@@ -92,10 +93,13 @@ export const ThirdOrderModule: React.FC = () => {
   const [showStepSpecs, setShowStepSpecs] = useState<boolean>(true);
 
   const [simState, setSimState] = useState<SimRunState>('ready');
-  const [playbackCount, setPlaybackCount] = useState<number>(Infinity);
+  const [playbackT, setPlaybackT] = useState<number>(0);
+  const playbackTRef = useRef<number>(0);
 
   const [isDocsOpen, setIsDocsOpen] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [fsLeftView, setFsLeftView] = useState<'splane' | 'physical'>('splane');
+  const [probeT, setProbeT] = useState<number | null>(null);
 
   useEffect(() => {
     if (!isFullscreen) return;
@@ -178,40 +182,61 @@ export const ThirdOrderModule: React.FC = () => {
     ]
   );
 
-  // Progressive animation loop when simState === 'running'
+  // Continuous smooth animation loop when simState === 'running'
   useEffect(() => {
     if (simState !== 'running') return;
-    const total = simulation.samples.length;
-    if (total === 0) return;
+    let rafId = 0;
+    let lastTime = performance.now();
+    const rate = tSim > 12 ? tSim / 12 : 1;
 
-    const timer = window.setInterval(() => {
-      setPlaybackCount((prev) => {
-        const stepIncrement = Math.max(1, Math.ceil(total / 75));
-        const next = (Number.isFinite(prev) ? prev : 1) + stepIncrement;
-        if (next >= total) {
-          setSimState('completed');
-          return total;
-        }
-        return next;
-      });
-    }, 30);
+    const tick = (now: number) => {
+      const dtReal = Math.min(0.1, Math.max(0, (now - lastTime) / 1000));
+      lastTime = now;
+      const next = playbackTRef.current + dtReal * rate;
+      if (next >= tSim) {
+        playbackTRef.current = tSim;
+        setPlaybackT(tSim);
+        setSimState('completed');
+        return;
+      }
+      playbackTRef.current = next;
+      setPlaybackT(next);
+      rafId = window.requestAnimationFrame(tick);
+    };
 
-    return () => window.clearInterval(timer);
-  }, [simState, simulation.samples]);
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [simState, tSim]);
 
   const visibleSamples = useMemo(() => {
-    if (simState === 'running' || simState === 'paused') {
-      const count = Math.max(2, Math.min(simulation.samples.length, playbackCount));
-      return simulation.samples.slice(0, count);
+    const full = simulation.samples;
+    if (simState !== 'running' && simState !== 'paused') {
+      return full;
     }
-    return simulation.samples;
-  }, [simState, simulation.samples, playbackCount]);
+    if (full.length === 0) return full;
+    const tCap = Math.max(0, Math.min(tSim, playbackT));
+    const sliced = full.filter((s) => s.t <= tCap);
+    if (sliced.length === 0) return full.slice(0, 1);
+
+    const lastIdx = sliced.length - 1;
+    if (lastIdx < full.length - 1 && tCap > sliced[lastIdx].t) {
+      const p0 = full[lastIdx];
+      const p1 = full[lastIdx + 1];
+      const span = Math.max(1e-9, p1.t - p0.t);
+      const alpha = Math.max(0, Math.min(1, (tCap - p0.t) / span));
+      const yInterp = p0.y + alpha * (p1.y - p0.y);
+      const rInterp = p0.r + alpha * (p1.r - p0.r);
+      return [...sliced, { t: tCap, y: yInterp, r: rInterp, e: rInterp - yInterp }];
+    }
+    return sliced;
+  }, [simState, simulation.samples, playbackT, tSim]);
 
   // Handlers
   const syncReadyIfPlaying = () => {
-    if (simState === 'paused' || simState === 'running') {
+    if (simState === 'paused' || simState === 'running' || simState === 'completed') {
       setSimState('ready');
-      setPlaybackCount(Infinity);
+      playbackTRef.current = 0;
+      setPlaybackT(0);
     }
   };
 
@@ -236,7 +261,8 @@ export const ThirdOrderModule: React.FC = () => {
   };
 
   const handleRun = () => {
-    setPlaybackCount(2);
+    playbackTRef.current = 0;
+    setPlaybackT(0);
     setSimState('running');
   };
 
@@ -249,8 +275,9 @@ export const ThirdOrderModule: React.FC = () => {
   };
 
   const handleResetSim = () => {
+    playbackTRef.current = 0;
+    setPlaybackT(0);
     setSimState('ready');
-    setPlaybackCount(Infinity);
   };
 
   const handleResetAll = () => {
@@ -263,8 +290,9 @@ export const ThirdOrderModule: React.FC = () => {
     setSettlingBand('2%');
     setShowRef(true);
     setShowStepSpecs(true);
+    playbackTRef.current = 0;
+    setPlaybackT(0);
     setSimState('ready');
-    setPlaybackCount(Infinity);
   };
 
   const handleApplyPreset = (preset: ThirdOrderPreset) => {
@@ -274,8 +302,9 @@ export const ThirdOrderModule: React.FC = () => {
     } else if (preset.mode === 'modeB' && preset.modeB) {
       setModeBParams(preset.modeB);
     }
+    playbackTRef.current = 0;
+    setPlaybackT(0);
     setSimState('ready');
-    setPlaybackCount(Infinity);
   };
 
   const activeTfTex =
@@ -325,6 +354,48 @@ export const ThirdOrderModule: React.FC = () => {
                 {p.label}
               </button>
             ))}
+            <span
+              className="hidden sm:inline-block w-px h-5 bg-slate-200 dark:bg-slate-700 mx-0.5"
+              aria-hidden="true"
+            />
+            {simState === 'running' ? (
+              <button
+                type="button"
+                onClick={handlePause}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-amber-500/50 bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/15 dark:hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Pause className="w-3.5 h-3.5" />
+                <span>Pause ({playbackT.toFixed(1)}s)</span>
+              </button>
+            ) : simState === 'paused' ? (
+              <button
+                type="button"
+                onClick={handleResume}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded bg-sky-600 hover:bg-sky-700 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>Resume</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleRun}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-emerald-600/40 dark:border-emerald-400/40 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>Play</span>
+              </button>
+            )}
+            {simState !== 'ready' && (
+              <button
+                type="button"
+                onClick={handleResetSim}
+                title="Reset playback"
+                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="w-3 h-3" />
+              </button>
+            )}
             <span
               className="hidden sm:inline-block w-px h-5 bg-slate-200 dark:bg-slate-700 mx-0.5"
               aria-hidden="true"
@@ -424,6 +495,20 @@ export const ThirdOrderModule: React.FC = () => {
                   <RotateCcw className="w-3 h-3" />
                   <span>Reset</span>
                 </button>
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor="to-fs-left-view" className="text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                    Left Panel:
+                  </label>
+                  <select
+                    id="to-fs-left-view"
+                    value={fsLeftView}
+                    onChange={(e) => setFsLeftView(e.target.value as 'splane' | 'physical')}
+                    className="px-2 py-1 text-xs font-medium rounded border border-slate-300 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-sky-500 cursor-pointer"
+                  >
+                    <option value="splane">Complex s-Plane</option>
+                    <option value="physical">Physical System</option>
+                  </select>
+                </div>
                 <button
                   type="button"
                   onClick={() => setIsFullscreen(false)}
@@ -689,7 +774,24 @@ export const ThirdOrderModule: React.FC = () => {
           </div>
 
           <div className="flex-1 min-h-0 p-3 grid grid-cols-1 lg:grid-cols-12 gap-3">
-            <SPlanePoleMap poles={poles} insights={insights} fullscreen />
+            {fsLeftView === 'physical' ? (
+              <ThirdOrderPhysicalSystem
+                plant={plant}
+                mode={mode}
+                modeAParams={modeAParams}
+                modeBParams={modeBParams}
+                insights={insights}
+                signal={signal}
+                samples={simulation.samples}
+                tSim={tSim}
+                simState={simState}
+                playbackT={playbackT}
+                externalHoverT={probeT}
+                fullscreen
+              />
+            ) : (
+              <SPlanePoleMap poles={poles} insights={insights} fullscreen />
+            )}
             <TimeResponseChart
               samples={simulation.samples}
               visibleSamples={visibleSamples}
@@ -705,19 +807,18 @@ export const ThirdOrderModule: React.FC = () => {
               simState={simState}
               diverged={simulation.diverged}
               fullscreen
-              onRun={handleRun}
-              onPause={handlePause}
-              onResume={handleResume}
+              probeT={probeT}
+              onProbeTChange={setProbeT}
               onResetSim={handleResetSim}
             />
           </div>
         </div>
       )}
 
-      {/* Main Three-Column Dashboard */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 xl:grid-cols-[310px_minmax(0,5fr)_minmax(0,7fr)] gap-4 items-stretch">
+      {/* Main Dashboard: Left Config Panel + Right Stage (Plots, Physical Model & Analytical Section) */}
+      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* LEFT COLUMN: Parameters & Test Inputs */}
-        <div className="lg:col-span-4 xl:col-span-1">
+        <div className="lg:col-span-4 xl:col-span-3 min-w-0">
           <LeftConfigPanel
             mode={mode}
             onModeChange={handleModeChange}
@@ -749,46 +850,65 @@ export const ThirdOrderModule: React.FC = () => {
           />
         </div>
 
-        {/* CENTER COLUMN: Complex s-Plane Pole Map */}
-        <div className="lg:col-span-8 xl:col-span-1 min-w-0">
-          <SPlanePoleMap poles={poles} insights={insights} />
-        </div>
+        {/* RIGHT STAGE: Complex s-Plane, Time-Domain Response, Physical Analogy System, and Analytical Connection */}
+        <div className="lg:col-span-8 xl:col-span-9 flex flex-col gap-4 min-w-0">
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+            {/* Complex s-Plane Pole Map */}
+            <div className="xl:col-span-5 min-w-0">
+              <SPlanePoleMap poles={poles} insights={insights} />
+            </div>
 
-        {/* RIGHT COLUMN: Time-Domain Response y(t) */}
-        <div className="lg:col-span-12 xl:col-span-1 min-w-0">
-          <TimeResponseChart
-            samples={simulation.samples}
-            visibleSamples={visibleSamples}
-            signal={signal}
+            {/* Time-Domain Response y(t) */}
+            <div className="xl:col-span-7 min-w-0">
+              <TimeResponseChart
+                samples={simulation.samples}
+                visibleSamples={visibleSamples}
+                signal={signal}
+                plant={plant}
+                metrics={metrics}
+                stepDetails={stepDetails}
+                stability={insights.stability}
+                tSim={tSim}
+                settlingBand={settlingBand}
+                showRef={showRef}
+                showStepSpecs={showStepSpecs}
+                simState={simState}
+                diverged={simulation.diverged}
+                probeT={probeT}
+                onProbeTChange={setProbeT}
+                onResetSim={handleResetSim}
+              />
+            </div>
+          </div>
+
+          {/* Underneath Plots: Physical Analogous System Simulation */}
+          <ThirdOrderPhysicalSystem
             plant={plant}
+            mode={mode}
+            modeAParams={modeAParams}
+            modeBParams={modeBParams}
+            insights={insights}
+            signal={signal}
+            samples={simulation.samples}
+            tSim={tSim}
+            simState={simState}
+            playbackT={playbackT}
+            externalHoverT={probeT}
+          />
+
+          {/* Directly Underneath Physical System: Analytical Connection & Metrics (zero extra whitespace) */}
+          <AnalyticalSection
+            plant={plant}
+            poles={poles}
+            modalContributions={modalContributions}
+            insights={insights}
             metrics={metrics}
             stepDetails={stepDetails}
-            stability={insights.stability}
-            tSim={tSim}
+            signal={signal}
             settlingBand={settlingBand}
-            showRef={showRef}
-            showStepSpecs={showStepSpecs}
-            simState={simState}
-            diverged={simulation.diverged}
-            onRun={handleRun}
-            onPause={handlePause}
-            onResume={handleResume}
-            onResetSim={handleResetSim}
           />
         </div>
       </div>
-
-      {/* BOTTOM SECTION: Full-Width Analytical Connection & Metrics */}
-      <AnalyticalSection
-        plant={plant}
-        poles={poles}
-        modalContributions={modalContributions}
-        insights={insights}
-        metrics={metrics}
-        stepDetails={stepDetails}
-        signal={signal}
-        settlingBand={settlingBand}
-      />
 
       <DocsModal isOpen={isDocsOpen} onClose={() => setIsDocsOpen(false)} />
     </div>

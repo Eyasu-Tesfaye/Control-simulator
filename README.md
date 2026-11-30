@@ -12,6 +12,12 @@ This web-based simulator supports time-domain analysis of 1st-, 2nd-, and 3rd-or
 
 ---
 
+## Live Demo
+
+- **Deployed Web App (Vercel):** [https://control-simulator.vercel.app/](https://control-simulator.vercel.app/)
+
+---
+
 ## Running the Simulator Locally
 
 ### Prerequisites
